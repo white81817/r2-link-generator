@@ -22,6 +22,7 @@ VALID_MODES = {'可追', '售完', '下架'}
 
 # 欄位名稱按優先序比對，USALE 的匯出欄位名稱不完全固定
 COL_BARCODE = ['品項條碼', '條碼']
+COL_CODE    = ['商品編號', '商品编号']
 COL_STOCK   = ['可用庫存', '實際庫存(可用庫存+配貨)', '實際庫存', '庫存量', '現貨庫存']
 COL_MODE    = ['銷售模式']
 
@@ -58,8 +59,12 @@ def pick(cands, label):
 c_bar = pick(COL_BARCODE, '品項條碼')
 c_stk = pick(COL_STOCK, '可用庫存')
 c_mod = pick(COL_MODE, '銷售模式')
+try:
+    c_code = pick(COL_CODE, '商品編號')
+except SystemExit:
+    c_code = None
 print(f'來源：{os.path.basename(path)}（{len(df)} 列）')
-print(f'欄位對應：品項條碼 ← {c_bar}｜可用庫存 ← {c_stk}｜銷售模式 ← {c_mod}\n')
+print(f'欄位對應：品項條碼 ← {c_bar}｜商品編號 ← {c_code or "（無）"}｜可用庫存 ← {c_stk}｜銷售模式 ← {c_mod}\n')
 
 
 def num(v):
@@ -73,22 +78,34 @@ def num(v):
         return None
 
 
-items, skipped_mode, no_barcode = [], [], 0
+items, skipped_mode, no_barcode, no_key = [], [], 0, 0
 for _, r in df.iterrows():
     barcode = str(r[c_bar]).strip()
-    if not barcode or barcode.lower() == 'nan':
+    if barcode.lower() == 'nan':
+        barcode = ''
+    code = ''
+    if c_code:
+        code = str(r[c_code]).strip()
+        if code.lower() == 'nan':
+            code = ''
+    # 有品項條碼就送條碼；條碼空白才改送商品編號，讓後端走備援比對。
+    if not barcode:
         no_barcode += 1
-        continue
+        if not code:
+            no_key += 1
+            continue
     mode = str(r[c_mod]).strip()
     if mode in ('nan', 'None'):
         mode = ''
+    label = barcode or code
     if mode and mode not in VALID_MODES:
-        skipped_mode.append(f'{barcode}：{mode}')
+        skipped_mode.append(f'{label}：{mode}')
         mode = ''
-    items.append({'barcode': barcode, 'stock': num(r[c_stk]), 'salesMode': mode})
+    items.append({'barcode': barcode, 'code': code, 'stock': num(r[c_stk]), 'salesMode': mode})
 
 print(f'可送出 {len(items)} 筆'
-      + (f'，{no_barcode} 列沒有品項條碼已略過' if no_barcode else ''))
+      + (f'，{no_barcode} 列沒有品項條碼（改用商品編號）' if no_barcode else '')
+      + (f'，{no_key} 列條碼與商品編號都空白已略過' if no_key else ''))
 if skipped_mode:
     print(f'⚠ {len(skipped_mode)} 筆的銷售模式不是可追／售完／下架，該欄不送：'
           + '、'.join(skipped_mode[:5]) + ('…' if len(skipped_mode) > 5 else ''))
