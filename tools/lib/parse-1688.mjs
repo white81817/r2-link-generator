@@ -7,6 +7,7 @@ export {
   resolveShortlink,
   vendorCodeWarnings,
   stripSpecNotes,
+  stripPurchaseNotes,
   isShortlinkHost,
   hostOf,
 } from '../../worker-api/src/lib/parse-1688.js';

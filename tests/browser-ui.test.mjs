@@ -19,6 +19,24 @@ check('前端 detial 拼字會解出 offer', parsed.offerId === '933370072634', 
 const glued = await page.evaluate(() => parseVendorCode('https://lihi2.com/STHq3，微信群天野'));
 check('前端短網址不會把後面中文吃進去', glued.url === 'https://lihi2.com/STHq3', glued.url);
 
+const unwrapped = await page.evaluate(() => parseVendorCode('<G03J可拆卸款>\nhttps://detail.1688.com/offer/1.html'));
+check('前端會解開角括號規格', unwrapped.specText === 'G03J可拆卸款', unwrapped.specText);
+const multi = await page.evaluate(() => {
+  const offer = { skus: [
+    { skuId: 'W-L', specText: '纯白色&gt;450*400*3.2MM（防护盒装' },
+    { skuId: 'W-M', specText: '纯白色&gt;360*300*3.2MM（防护盒装' },
+    { skuId: 'B-L', specText: '纯黑色&gt;450*400*3.2MM（防护盒装' },
+  ]};
+  return {
+    hit: match1688Sku('纯白色 450*400*3.2MM（防护盒装', offer),
+    firstOnly: match1688Sku('纯白色', offer),
+    wrongSize: match1688Sku('纯白色 250*250*3.2MM（防护盒装', offer),
+  };
+});
+check('前端多軸空白規格可對上正確尺寸', multi.hit && multi.hit.skuId === 'W-L', JSON.stringify(multi.hit));
+check('前端只寫第一軸時標成多筆待確認', multi.firstOnly && multi.firstOnly.ambiguous && multi.firstOnly.ambiguous.length === 2, JSON.stringify(multi.firstOnly));
+check('前端錯誤尺寸不會誤對', !multi.wrongSize, JSON.stringify(multi.wrongSize));
+
 await page.evaluate(() => {
   applyProductData({
     code: 'SH0S00032-1',

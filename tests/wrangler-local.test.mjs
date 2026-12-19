@@ -39,7 +39,7 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health v5', health.data.version === '2026-12-19-match-index-v5', health.data.version);
+check('health v6', health.data.version === '2026-12-19-sku-match-v6', health.data.version);
 
 const cacheNoAuth = await req('/api/cache?key=product:list');
 check('B3 GET /api/cache 未授權', cacheNoAuth.status === 401, String(cacheNoAuth.status));

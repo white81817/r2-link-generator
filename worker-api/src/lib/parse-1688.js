@@ -135,9 +135,15 @@ export function parseVendorCode(raw, shortLinks) {
   const text = String(raw || '').replace(/<br\s*\/?>/gi, '\n');
   const extracted = extractUrlFromText(text);
   const url = extracted ? normalizeUrl(extracted) : '';
-  const specText = extracted
+  const specText = (extracted
     ? text.replace(extracted, '').replace(/\n/g, ' ').trim()
-    : text.replace(/\n/g, ' ').trim();
+    : text.replace(/\n/g, ' ').trim())
+    .replace(/&gt;/gi, '>')
+    .replace(/&lt;/gi, '<')
+    .replace(/&amp;/gi, '&')
+    .replace(/^<([^>]+)>$/, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   const info = url ? classifyUrl(url) : { kind: 'none', url: '' };
   let offerId = info.offerId || extractOfferId(url);
@@ -245,9 +251,4 @@ export async function resolveShortlink(inputUrl, opts = {}) {
   return { ok: false, url: inputUrl, finalUrl: current, offerId: '', hops, error: '轉址次數過多', kind: 'too-many-redirects' };
 }
 
-export function stripSpecNotes(text) {
-  return String(text || '')
-    .replace(/\s*\d+\s*個\s*\/\s*箱.*$/u, '')
-    .replace(/\s+\d+個\/箱.*$/u, '')
-    .trim();
-}
+export { stripSpecNotes, stripPurchaseNotes } from './match-1688.js';
