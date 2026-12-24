@@ -345,9 +345,23 @@ upload_performance.py     POST /api/performance     → KV: perf:data.months
 
 | 儀表板區塊 | KV | 誰寫 | 頻率 |
 |---|---|---|---|
-| 廣告花費 | 不存，`/api/ads` 即時打 Meta | — | 即時 |
+| Meta 廣告花費 | 不存，`/api/ads` 即時打 Meta | — | 即時 |
+| Google Ads 廣告 | `google-ads:data` | Google Ads Script 推送 | 每天 |
 | 呆貨／長庫齡／滯銷走勢 | `perf:data.snapshots` | `snapshot_stock.py` | 每天 |
 | 業績／貢獻毛利／毛利率／明細 | `perf:data.months` | `upload_performance.py`（.command 第 4 步） | 每月 |
+
+### Google Ads 資料來源
+
+Google Ads 的資料由 `google-ads-script/push-to-didibox.js` 推送，這是一份貼到 Google Ads
+後台執行的腳本（Google Ads → 工具與設定 → 大量操作 → 指令碼）。
+
+- **通行碼**：`GOOGLE_ADS_INGEST_TOKEN`（Cloudflare Secret），與老闆通行碼分開。
+- **端點**：`POST /api/google-ads`（寫入）、`GET /api/google-ads`（讀取，僅老闆可看）。
+- **更新頻率**：每天執行一次，抓過去 30 天的資料做冪等更新。
+- **資料保留**：保留最近 90 天，更舊的自動清除。
+- **MCC 支援**：腳本會自動偵測執行環境，在 MCC 執行時迭代所有子帳號。
+
+詳細設定步驟見 `google-ads-script/README.md`。
 
 - `POST /api/performance` 只收**老闆通行碼**，PM 個人通行碼（PW_*）沒有寫入權限。
 - 官網廣告費 = Meta（儀表板廣告區塊的四個人名＋共用）＋ Google，Google 全部進共用；
