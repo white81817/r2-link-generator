@@ -39,7 +39,7 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health v6', health.data.version === '2026-12-19-sku-match-v6', health.data.version);
+check('health v7', health.data.version === '2026-12-24-sku-match-v7', health.data.version);
 
 const cacheNoAuth = await req('/api/cache?key=product:list');
 check('B3 GET /api/cache 未授權', cacheNoAuth.status === 401, String(cacheNoAuth.status));
@@ -51,6 +51,8 @@ const cachePostAdmin = await req('/api/cache', { method: 'POST', token: ADMIN, b
 check('B3 管理員可寫 mapping cache', cachePostAdmin.ok, JSON.stringify(cachePostAdmin.data));
 const cacheReserved = await req('/api/cache', { method: 'POST', token: ADMIN, body: { key: 'product:list', value: [] } });
 check('B3 即使管理員也不能用 cache 覆寫 product:list', cacheReserved.status === 400, String(cacheReserved.status));
+const cacheGoogleAds = await req('/api/cache', { method: 'POST', token: ADMIN, body: { key: 'google-ads:data', value: {} } });
+check('B3 即使管理員也不能用 cache 覆寫 google-ads:data', cacheGoogleAds.status === 400, String(cacheGoogleAds.status));
 
 const badCode = await req('/api/products/' + encodeURIComponent('CF0S0004/00'), {
   method: 'PUT', token: USER, body: product('CF0S0004/00', '壞編號', 'X1'),

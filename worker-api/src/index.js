@@ -22,11 +22,21 @@ const ALLOWED_ORIGINS = [
 
 function corsHeaders(origin) {
   // 允許 file:// 本機測試（瀏覽器送 Origin: null 或不送 Origin）
+  // 也允許 Google Ads Script（送 Origin: https://ads.google.com 或 null）
   if (!origin || origin === 'null') {
     return {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Quote-Token, X-Perf-Token',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Quote-Token, X-Perf-Token, X-Google-Ads-Token',
+      'Access-Control-Max-Age': '86400',
+    };
+  }
+  // Google Ads Script 會送 Origin: https://ads.google.com
+  if (origin === 'https://ads.google.com') {
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Quote-Token, X-Perf-Token, X-Google-Ads-Token',
       'Access-Control-Max-Age': '86400',
     };
   }
@@ -34,7 +44,7 @@ function corsHeaders(origin) {
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Quote-Token, X-Perf-Token',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Quote-Token, X-Perf-Token, X-Google-Ads-Token',
     'Access-Control-Max-Age': '86400',
   };
 }
@@ -45,12 +55,12 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2026-12-19-sku-match-v6',
-  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve'],
+  version: '2026-12-24-sku-match-v7',
+  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads'],
   timestamp: new Date().toISOString(),
 }));
 
-const CACHE_RESERVED_PREFIXES = ['product:', 'quote:', 'perf:', 'sku1688:', 'combo:', 'codeseq:', 'comboseq:'];
+const CACHE_RESERVED_PREFIXES = ['product:', 'quote:', 'perf:', 'sku1688:', 'combo:', 'codeseq:', 'comboseq:', 'google-ads:'];
 
 function isReservedCacheKey(key) {
   const k = String(key || '');
@@ -572,11 +582,15 @@ function validateQuoteToken(token, env) {
 // 產品建立（共用商品庫 / 1688 SKU 查詢）用的驗證：
 // 除了報價單那兩組通行碼，四位 PM 的個人通行碼（PW_*）也可通行，權限視為一般使用者。
 // 報價單本身仍只認 QUOTE_PASSWORD / QUOTE_ADMIN_PASSWORD，不受影響。
+// 注意：PW_* 不再能存取績效儀表板，但在此仍可存取產品建立功能。
 function validateProductToken(token, env) {
   const quoteRole = validateQuoteToken(token, env);
   if (quoteRole) return quoteRole;
-  const perf = validatePerfToken(token, env);   // PW_PETER / PW_YUKI / PW_KAI / PW_PATTY
-  if (perf) return perf.role === 'owner' ? 'admin' : 'user';
+  // PW_* 個人通行碼：可存取產品建立，但不再能存取績效儀表板
+  for (const pm of ['Peter', 'Yuki', 'Kai', 'Patty']) {
+    const pw = env['PW_' + pm.toUpperCase()];
+    if (pw && token === pw) return 'user';
+  }
   return null;
 }
 
@@ -1567,28 +1581,17 @@ app.delete('/api/1688/skus', async (c) => {
 });
 
 // ── 績效儀表板 ────────────────────────────────────────────────────────────────
-// 資料為機密（各 PM 業績/毛利/庫存），一律需通行碼，且 PM 只看得到自己的。
-// Cloudflare secrets：
-//   QUOTE_ADMIN_PASSWORD → 老闆：看全部 + 唯一可寫入（沿用既有那組）
-//   PW_PETER             → 主管(Peter)：看全部，不可寫入
-//   PW_YUKI / PW_KAI / PW_PATTY → 各 PM：只看得到自己
+// 資料為機密（各 PM 業績/毛利/庫存），僅限老闆（QUOTE_ADMIN_PASSWORD）存取。
+// PW_* 個人通行碼不再能存取績效儀表板，但仍可用於產品建立（validateProductToken）。
 const PERF_KEY = 'perf:data';
 const PERF_PMS = ['Peter', 'Yuki', 'Kai', 'Patty'];
 
-// 回傳 { role:'owner' } / { role:'admin', pm } / { role:'pm', pm } / null
-// owner 與 admin 都看全部；只有 owner 能寫入。
+// 績效儀表板驗證：僅 QUOTE_ADMIN_PASSWORD 可通過，回傳 { role:'owner' }；其餘回傳 null。
 function validatePerfToken(token, env) {
   if (!token) return null;
   if (env.QUOTE_ADMIN_PASSWORD && token === env.QUOTE_ADMIN_PASSWORD) return { role: 'owner' };
-  if (env.PW_PETER && token === env.PW_PETER) return { role: 'admin', pm: 'Peter' };
-  for (const pm of ['Yuki', 'Kai', 'Patty']) {
-    const pw = env['PW_' + pm.toUpperCase()];
-    if (pw && token === pw) return { role: 'pm', pm };
-  }
   return null;
 }
-
-const perfCanSeeAll = auth => auth.role === 'owner' || auth.role === 'admin';
 
 async function readPerf(env) {
   const raw = await env.CACHE.get(PERF_KEY);
@@ -1607,20 +1610,12 @@ app.post('/api/performance/auth', async (c) => {
   return c.json(auth);
 });
 
-// GET /api/performance  → 依角色回傳：admin 全部、pm 只有自己
+// GET /api/performance  → 僅老闆可存取，回傳全部資料
 app.get('/api/performance', async (c) => {
   const auth = validatePerfToken(c.req.header('X-Perf-Token'), c.env);
   if (!auth) return c.json({ error: '未授權' }, 401);
-
   const all = await readPerf(c.env);
-  if (perfCanSeeAll(auth)) return c.json({ ...auth, ...all });
-
-  // PM：只保留自己的欄位
-  const months = {};
-  for (const [m, rows] of Object.entries(all.months)) {
-    if (rows && rows[auth.pm]) months[m] = { [auth.pm]: rows[auth.pm] };
-  }
-  return c.json({ ...auth, generated: all.generated, age_th: all.age_th, months });
+  return c.json({ ...auth, ...all });
 });
 
 // POST /api/performance  body: { generated?, age_th?, months:{ '2026-07': { Peter:{...}, ... } } }
@@ -1833,6 +1828,156 @@ function adsForPm(v, pm) {
     shared: v.shared, sharedConv: v.sharedConv,
   };
 }
+
+// ── Google Ads 廣告資料 ───────────────────────────────────────────────────────
+// 由 Google Ads Script 每日推送，存於 KV。
+// POST：需 GOOGLE_ADS_INGEST_TOKEN 通行碼（獨立於老闆通行碼）
+// GET ：需老闆通行碼（validatePerfToken owner-only）
+const GOOGLE_ADS_KEY = 'google-ads:data';
+
+// POST /api/google-ads — 接收 Google Ads Script 推送的資料
+// body: { items: [{ date, accountId, accountName, campaignId, campaignName, cost, impressions, clicks, conversions, conversionValue }] }
+// 以 date + accountId + campaignId 為 key 做 upsert（冪等）
+app.post('/api/google-ads', async (c) => {
+  const token = c.req.header('X-Google-Ads-Token');
+  if (!token || !c.env.GOOGLE_ADS_INGEST_TOKEN || token !== c.env.GOOGLE_ADS_INGEST_TOKEN) {
+    return c.json({ error: '未授權' }, 401);
+  }
+
+  let body;
+  try { body = await c.req.json(); }
+  catch { return c.json({ error: '無法解析 JSON' }, 400); }
+
+  const items = Array.isArray(body && body.items) ? body.items : null;
+  if (!items || !items.length) return c.json({ error: '缺少 items' }, 400);
+  if (items.length > 10000) return c.json({ error: `一次最多 10000 筆，收到 ${items.length}` }, 400);
+
+  // 讀取現有資料
+  const raw = await c.env.CACHE.get(GOOGLE_ADS_KEY);
+  const all = raw ? JSON.parse(raw) : { rows: {}, meta: {} };
+  if (!all.rows) all.rows = {};
+
+  const now = new Date().toISOString();
+  let saved = 0;
+
+  for (const it of items) {
+    const date = String(it.date || '').trim();
+    const accountId = String(it.accountId || '').trim();
+    const campaignId = String(it.campaignId || '').trim();
+
+    // 驗證必要欄位
+    if (!date || !accountId || !campaignId) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+
+    // 以 date|accountId|campaignId 為 key 做 upsert
+    const key = `${date}|${accountId}|${campaignId}`;
+    all.rows[key] = {
+      date,
+      accountId,
+      accountName: String(it.accountName || '').slice(0, 100),
+      campaignId,
+      campaignName: String(it.campaignName || '').slice(0, 200),
+      cost: Number(it.cost) || 0,
+      impressions: Number(it.impressions) || 0,
+      clicks: Number(it.clicks) || 0,
+      conversions: Number(it.conversions) || 0,
+      conversionValue: Number(it.conversionValue) || 0,
+      updatedAt: now,
+    };
+    saved++;
+  }
+
+  // 保留最近 90 天的資料，避免無限成長
+  const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const keys = Object.keys(all.rows);
+  keys.forEach(k => {
+    if (all.rows[k].date < cutoff) delete all.rows[k];
+  });
+
+  all.meta.lastUpload = now;
+  all.meta.uploadedBy = String(body.uploadedBy || '').slice(0, 100);
+  all.meta.totalRows = Object.keys(all.rows).length;
+
+  await c.env.CACHE.put(GOOGLE_ADS_KEY, JSON.stringify(all));
+  return c.json({ ok: true, saved, total: all.meta.totalRows });
+});
+
+// GET /api/google-ads?month=2026-08 — 讀取 Google Ads 資料（僅老闆可看）
+app.get('/api/google-ads', async (c) => {
+  const auth = validatePerfToken(c.req.header('X-Perf-Token'), c.env);
+  if (!auth || auth.role !== 'owner') {
+    return c.json({ error: '未授權（需老闆通行碼）' }, 401);
+  }
+
+  const raw = await c.env.CACHE.get(GOOGLE_ADS_KEY);
+  if (!raw) return c.json({ rows: [], accounts: [], campaigns: [], totals: {}, meta: {} });
+
+  const all = JSON.parse(raw);
+  const rows = Object.values(all.rows || {});
+
+  // 篩選月份
+  const month = (c.req.query('month') || '').match(/^\d{4}-\d{2}$/)
+    ? c.req.query('month')
+    : new Date().toISOString().slice(0, 7);
+  const filtered = rows.filter(r => r.date && r.date.startsWith(month));
+
+  // 彙總資料
+  const totals = { cost: 0, impressions: 0, clicks: 0, conversions: 0, conversionValue: 0 };
+  const byAccount = {};
+  const byCampaign = {};
+
+  for (const r of filtered) {
+    totals.cost += r.cost;
+    totals.impressions += r.impressions;
+    totals.clicks += r.clicks;
+    totals.conversions += r.conversions;
+    totals.conversionValue += r.conversionValue;
+
+    // 按帳號彙總
+    if (!byAccount[r.accountId]) {
+      byAccount[r.accountId] = { accountId: r.accountId, accountName: r.accountName, cost: 0, impressions: 0, clicks: 0, conversions: 0, conversionValue: 0 };
+    }
+    byAccount[r.accountId].cost += r.cost;
+    byAccount[r.accountId].impressions += r.impressions;
+    byAccount[r.accountId].clicks += r.clicks;
+    byAccount[r.accountId].conversions += r.conversions;
+    byAccount[r.accountId].conversionValue += r.conversionValue;
+
+    // 按活動彙總
+    const ck = `${r.accountId}|${r.campaignId}`;
+    if (!byCampaign[ck]) {
+      byCampaign[ck] = { accountId: r.accountId, accountName: r.accountName, campaignId: r.campaignId, campaignName: r.campaignName, cost: 0, impressions: 0, clicks: 0, conversions: 0, conversionValue: 0 };
+    }
+    byCampaign[ck].cost += r.cost;
+    byCampaign[ck].impressions += r.impressions;
+    byCampaign[ck].clicks += r.clicks;
+    byCampaign[ck].conversions += r.conversions;
+    byCampaign[ck].conversionValue += r.conversionValue;
+  }
+
+  // 四捨五入
+  totals.cost = Math.round(totals.cost);
+  totals.conversionValue = Math.round(totals.conversionValue);
+  totals.conversions = Math.round(totals.conversions * 100) / 100;
+
+  return c.json({
+    month,
+    totals,
+    accounts: Object.values(byAccount).map(a => ({
+      ...a,
+      cost: Math.round(a.cost),
+      conversionValue: Math.round(a.conversionValue),
+      conversions: Math.round(a.conversions * 100) / 100,
+    })).sort((a, b) => b.cost - a.cost),
+    campaigns: Object.values(byCampaign).map(c => ({
+      ...c,
+      cost: Math.round(c.cost),
+      conversionValue: Math.round(c.conversionValue),
+      conversions: Math.round(c.conversions * 100) / 100,
+    })).sort((a, b) => b.cost - a.cost),
+    meta: all.meta || {},
+  });
+});
 
 // ── Fetch handler：外層 wrapper 確保 CORS 覆蓋所有 response ─────────────────
 export default {

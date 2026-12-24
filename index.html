@@ -7810,7 +7810,7 @@ ${co.bank?`<div class="bank">
 
   <!-- =================== 績效儀表板 Tab =================== -->
   <!-- 資料存於 didibox-api 的 KV（key: perf:data），由自動化腳本 POST 進去。
-       通行碼分兩種：主管密碼看全部；各 PM 密碼只看得到自己（後端就過濾好了）。 -->
+       僅限老闆通行碼（QUOTE_ADMIN_PASSWORD）可存取。 -->
   <!-- ========== 1688 採購 ========== -->
 
   <!-- =================== 複合商品腳本 =================== -->
@@ -8197,13 +8197,28 @@ ${co.bank?`<div class="bank">
 
       <div class="bg-white rounded-xl border border-gray-200 p-4 mb-3">
         <div class="flex items-center gap-2 mb-3 flex-wrap">
-          <h4 class="text-sm font-semibold text-gray-700">📣 廣告花費與轉換</h4>
+          <h4 class="text-sm font-semibold text-gray-700">📣 Meta 廣告花費與轉換</h4>
           <select id="adsMonth" class="border border-gray-300 rounded px-2 py-1 text-xs"></select>
           <span id="adsMeta" class="text-xs text-gray-400"></span>
           <div class="flex-1"></div>
           <button onclick="loadAds(true)" class="text-xs px-2 py-1 border border-gray-300 rounded hover:bg-gray-50">重新抓取</button>
         </div>
         <div id="adsBox" class="text-sm text-gray-400">載入中…</div>
+      </div>
+
+      <div id="googleAdsWrap" class="bg-white rounded-xl border border-gray-200 p-4 mb-3 hidden">
+        <div class="flex items-center gap-2 mb-3 flex-wrap">
+          <h4 class="text-sm font-semibold text-gray-700">🔍 Google Ads 廣告</h4>
+          <select id="googleAdsMonth" class="border border-gray-300 rounded px-2 py-1 text-xs"></select>
+          <span id="googleAdsMeta" class="text-xs text-gray-400"></span>
+          <div class="flex-1"></div>
+          <button onclick="loadGoogleAds()" class="text-xs px-2 py-1 border border-gray-300 rounded hover:bg-gray-50">重新抓取</button>
+        </div>
+        <div id="googleAdsBox" class="text-sm text-gray-400">載入中…</div>
+        <details id="googleAdsCampaigns" class="mt-3 hidden">
+          <summary class="cursor-pointer text-xs text-blue-600 hover:text-blue-800">展開活動明細</summary>
+          <div id="googleAdsCampaignBox" class="mt-2 max-h-64 overflow-y-auto"></div>
+        </details>
       </div>
 
       <div id="liveStockWrap" class="bg-white rounded-xl border border-gray-200 p-4 mb-3 hidden">
@@ -8336,14 +8351,12 @@ ${co.bank?`<div class="bank">
       perfData = data; perfRole = data.role || ''; perfMe = data.pm || '';
       document.getElementById('perf-lock').style.display = 'none';
       document.getElementById('perf-main').style.display = 'block';
-      document.getElementById('perfRoleTag').textContent =
-        perfRole === 'owner' ? '老闆檢視（全部PM）'
-        : perfRole === 'admin' ? '主管檢視（全部PM）'
-        : `${perfMe} 個人檢視`;
+      document.getElementById('perfRoleTag').textContent = '老闆檢視（全部PM）';
 
       perfRenderLiveStock();       // 即時區：最新快照
       perfRenderSnapshots();       // 即時區：快照走勢
-      loadAds();                   // 即時區：廣告（獨立來源）
+      loadAds();                   // 即時區：Meta 廣告（獨立來源）
+      loadGoogleAds();             // 即時區：Google Ads（由腳本上傳，僅老闆可見）
 
       const ms = Object.keys(data.months || {}).sort();
       if (!ms.length) {
@@ -8559,6 +8572,115 @@ ${co.bank?`<div class="bank">
       sel.innerHTML = opts.map(m => `<option>${m}</option>`).join('');
       sel.value = opts[0];                       // 預設當月
       sel.onchange = () => loadAds();
+    }
+
+    // ── Google Ads 廣告資料（由 Google Ads Script 每日推送）─────────────────
+    async function loadGoogleAds() {
+      // 只有老闆可以看 Google Ads 資料
+      if (perfRole !== 'owner') return;
+
+      const wrap = document.getElementById('googleAdsWrap');
+      const box = document.getElementById('googleAdsBox');
+      const campBox = document.getElementById('googleAdsCampaigns');
+      wrap.classList.remove('hidden');
+
+      perfInitGoogleAdsMonths();
+      const m = document.getElementById('googleAdsMonth').value || '';
+      box.innerHTML = '<span class="text-gray-400">載入中…</span>';
+
+      const { ok, data } = await perfApi('/api/google-ads' + (m ? `?month=${m}` : ''));
+      if (!ok) {
+        box.innerHTML = `<span class="text-red-500">讀取失敗：${data.error || '未知錯誤'}</span>`;
+        document.getElementById('googleAdsMeta').textContent = '';
+        campBox.classList.add('hidden');
+        return;
+      }
+
+      if (!data.totals || data.totals.cost === 0) {
+        box.innerHTML = '<span class="text-gray-400">此月份尚無 Google Ads 資料</span>';
+        document.getElementById('googleAdsMeta').textContent = data.meta && data.meta.lastUpload
+          ? `最後上傳 ${data.meta.lastUpload.slice(0, 16).replace('T', ' ')}`
+          : '';
+        campBox.classList.add('hidden');
+        return;
+      }
+
+      const t = data.totals;
+      const roas = t.cost > 0 ? (t.conversionValue / t.cost).toFixed(2) : '—';
+      const roasClass = t.cost > 0
+        ? (t.conversionValue / t.cost >= 3 ? 'text-green-600' : (t.conversionValue / t.cost >= 1.5 ? 'text-yellow-600' : 'text-red-500'))
+        : 'text-gray-400';
+
+      const th = 'px-3 py-2 text-right text-xs font-semibold text-gray-500 bg-gray-50';
+      const td = 'px-3 py-2 text-right border-b border-gray-100';
+
+      let html = `<div class="overflow-x-auto"><table class="w-full text-sm">
+        <thead><tr><th class="${th} text-left">指標</th><th class="${th}">數值</th></tr></thead>
+        <tbody>
+          <tr><td class="${td} text-left">廣告花費</td><td class="${td} font-semibold">${_pf(t.cost)}</td></tr>
+          <tr><td class="${td} text-left">曝光次數</td><td class="${td}">${_pf(t.impressions)}</td></tr>
+          <tr><td class="${td} text-left">點擊次數</td><td class="${td}">${_pf(t.clicks)}</td></tr>
+          <tr><td class="${td} text-left">轉換次數</td><td class="${td}">${t.conversions.toFixed(1)}</td></tr>
+          <tr><td class="${td} text-left">轉換價值</td><td class="${td} font-semibold">${_pf(t.conversionValue)}</td></tr>
+          <tr><td class="${td} text-left">ROAS</td><td class="${td} font-semibold ${roasClass}">${roas}</td></tr>
+        </tbody>
+      </table></div>`;
+
+      // 帳號明細
+      if (data.accounts && data.accounts.length > 1) {
+        html += '<div class="mt-3 text-xs text-gray-500">依帳號分：</div>';
+        html += `<div class="overflow-x-auto mt-1"><table class="w-full text-sm">
+          <thead><tr><th class="${th} text-left">帳號</th><th class="${th}">花費</th><th class="${th}">轉換值</th><th class="${th}">ROAS</th></tr></thead><tbody>`;
+        for (const acc of data.accounts) {
+          const ar = acc.cost > 0 ? (acc.conversionValue / acc.cost).toFixed(2) : '—';
+          const ac = acc.cost > 0
+            ? (acc.conversionValue / acc.cost >= 3 ? 'text-green-600' : (acc.conversionValue / acc.cost >= 1.5 ? 'text-yellow-600' : 'text-red-500'))
+            : 'text-gray-400';
+          html += `<tr><td class="${td} text-left">${acc.accountName || acc.accountId}</td>
+            <td class="${td}">${_pf(acc.cost)}</td><td class="${td}">${_pf(acc.conversionValue)}</td>
+            <td class="${td} font-semibold ${ac}">${ar}</td></tr>`;
+        }
+        html += '</tbody></table></div>';
+      }
+
+      box.innerHTML = html;
+      document.getElementById('googleAdsMeta').textContent = data.meta && data.meta.lastUpload
+        ? `最後上傳 ${data.meta.lastUpload.slice(0, 16).replace('T', ' ')}`
+        : '';
+
+      // 活動明細
+      if (data.campaigns && data.campaigns.length) {
+        campBox.classList.remove('hidden');
+        let campHtml = `<table class="w-full text-xs">
+          <thead><tr><th class="${th} text-left">活動名稱</th><th class="${th}">花費</th><th class="${th}">點擊</th><th class="${th}">轉換</th><th class="${th}">ROAS</th></tr></thead><tbody>`;
+        for (const c of data.campaigns.slice(0, 50)) {
+          const cr = c.cost > 0 ? (c.conversionValue / c.cost).toFixed(2) : '—';
+          const cc = c.cost > 0
+            ? (c.conversionValue / c.cost >= 3 ? 'text-green-600' : (c.conversionValue / c.cost >= 1.5 ? 'text-yellow-600' : 'text-red-500'))
+            : 'text-gray-400';
+          campHtml += `<tr><td class="${td} text-left truncate max-w-xs" title="${c.campaignName}">${c.campaignName}</td>
+            <td class="${td}">${_pf(c.cost)}</td><td class="${td}">${_pf(c.clicks)}</td>
+            <td class="${td}">${c.conversions.toFixed(1)}</td><td class="${td} font-semibold ${cc}">${cr}</td></tr>`;
+        }
+        campHtml += '</tbody></table>';
+        if (data.campaigns.length > 50) campHtml += `<div class="text-xs text-gray-400 mt-1">僅顯示前 50 筆，共 ${data.campaigns.length} 筆活動</div>`;
+        document.getElementById('googleAdsCampaignBox').innerHTML = campHtml;
+      } else {
+        campBox.classList.add('hidden');
+      }
+    }
+
+    function perfInitGoogleAdsMonths() {
+      const sel = document.getElementById('googleAdsMonth');
+      if (sel.options.length) return;
+      const now = new Date(), opts = [];
+      for (let i = 0; i < 12; i++) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        opts.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+      }
+      sel.innerHTML = opts.map(m => `<option>${m}</option>`).join('');
+      sel.value = opts[0];
+      sel.onchange = () => loadGoogleAds();
     }
 
     // ── 庫存指標：用快照計算（毛利月 M 對照庫存月 M+1）──────────────────
