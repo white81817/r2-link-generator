@@ -1,6 +1,12 @@
 import { Hono } from 'hono';
 import * as XLSX from 'xlsx';
 import { zipSync } from 'fflate';
+import { ProductIndex } from './product-index.js';
+import { canonicalProductCode, validateProductCode, validateProductData } from './lib/product-code.js';
+import { buildItemLookup, matchStockRow } from './lib/product-match.js';
+import { resolveShortlink, parseVendorCode } from './lib/parse-1688.js';
+
+export { ProductIndex };
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 const ALLOWED_ORIGINS = [
@@ -49,27 +55,80 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2026-12-24-google-ads-v1',
-  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', 'google-ads'],
+  version: '2026-12-24-sku-match-v7',
+  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads'],
   timestamp: new Date().toISOString(),
 }));
 
+const CACHE_RESERVED_PREFIXES = ['product:', 'quote:', 'perf:', 'sku1688:', 'combo:', 'codeseq:', 'comboseq:', 'google-ads:'];
+
+function isReservedCacheKey(key) {
+  const k = String(key || '');
+  return CACHE_RESERVED_PREFIXES.some((p) => k.startsWith(p));
+}
+
+function productIndexStub(env) {
+  if (!env.PRODUCT_INDEX) return null;
+  return env.PRODUCT_INDEX.get(env.PRODUCT_INDEX.idFromName('singleton'));
+}
+
+async function indexFetch(env, path, body) {
+  const stub = productIndexStub(env);
+  if (!stub) throw new Error('PRODUCT_INDEX 尚未綁定');
+  const res = await stub.fetch('https://product-index' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+async function listKvProductCodes(env) {
+  const codes = [];
+  let cursor;
+  do {
+    const page = await env.CACHE.list({ prefix: 'product:', cursor, limit: 1000 });
+    for (const k of page.keys || []) {
+      const name = k.name || '';
+      if (name === 'product:list' || name === 'product:items' || name === 'product:index-gen') continue;
+      if (!name.startsWith('product:')) continue;
+      const code = name.slice('product:'.length);
+      if (code) codes.push(code);
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return codes;
+}
+
 // ── Cache ─────────────────────────────────────────────────────────────────────
 // POST /api/cache  body: { key, value, ttl? }
+// 僅管理員可寫；禁止覆寫商品庫／報價／績效等正式鍵，避免誤寫後被預設 TTL 清掉。
 app.post('/api/cache', async (c) => {
+  const role = validateQuoteToken(c.req.header('X-Quote-Token'), c.env);
+  if (role !== 'admin') return c.json({ error: role ? '需要管理員權限' : '未授權' }, role ? 403 : 401);
+
   let body;
   try { body = await c.req.json(); }
   catch { return c.json({ error: '無法解析 JSON' }, 400); }
 
   const { key, value, ttl } = body;
   if (!key || value === undefined) return c.json({ error: '需要 key 與 value' }, 400);
+  if (isReservedCacheKey(key)) return c.json({ error: '不可用 /api/cache 覆寫正式資料鍵' }, 400);
 
-  await c.env.CACHE.put(key, JSON.stringify(value), { expirationTtl: ttl || 300 });
+  const opts = {};
+  if (ttl != null && ttl !== '') opts.expirationTtl = Number(ttl) || 300;
+  else if (String(key).startsWith('mapping-')) opts.expirationTtl = 300;
+  await c.env.CACHE.put(key, JSON.stringify(value), opts);
   return c.json({ ok: true });
 });
 
 // GET /api/cache?key=mapping-12345
 app.get('/api/cache', async (c) => {
+  if (!validateQuoteToken(c.req.header('X-Quote-Token'), c.env)
+      && !validateProductToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
   const key = c.req.query('key');
   if (!key) return c.json({ error: '需要 key 參數' }, 400);
 
@@ -683,6 +742,10 @@ app.get('/api/products', async (c) => {
   const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
   if (!role) return c.json({ error: '未授權' }, 401);
 
+  try {
+    const got = await indexFetch(c.env, '/list');
+    if (got.ok) return c.json({ role, list: got.data.list || [] });
+  } catch { /* 尚未綁定 DO 時退回 KV */ }
   const raw = await c.env.CACHE.get('product:list');
   return c.json({ role, list: raw ? JSON.parse(raw) : [] });
 });
@@ -711,6 +774,10 @@ app.post('/api/products/batch-get', async (c) => {
 // GET /api/products/items — 品項索引（品項條碼 → 商品編號／批價／重量），複合商品比對成員用
 app.get('/api/products/items', async (c) => {
   if (!validateProductToken(c.req.header('X-Quote-Token'), c.env)) return c.json({ error: '未授權' }, 401);
+  try {
+    const got = await indexFetch(c.env, '/items');
+    if (got.ok) return c.json({ ok: true, count: got.data.count || 0, items: got.data.items || {} });
+  } catch { /* 尚未綁定 DO 時退回 KV */ }
   const raw = await c.env.CACHE.get('product:items');
   const items = raw ? JSON.parse(raw) : {};
   return c.json({ ok: true, count: Object.keys(items).length, items });
@@ -721,7 +788,9 @@ app.get('/api/products/:code', async (c) => {
   const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
   if (!role) return c.json({ error: '未授權' }, 401);
 
-  const raw = await c.env.CACHE.get(`product:${c.req.param('code')}`);
+  const code = canonicalProductCode(c.req.param('code'));
+  const raw = await c.env.CACHE.get(`product:${code}`)
+    || (code !== c.req.param('code') ? await c.env.CACHE.get(`product:${c.req.param('code')}`) : null);
   if (!raw) return c.json({ error: '找不到此商品' }, 404);
   return c.body(raw, 200, { 'content-type': 'application/json' });
 });
@@ -733,13 +802,16 @@ app.put('/api/products/:code', async (c) => {
   const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
   if (!role) return c.json({ error: '未授權' }, 401);
 
-  const code = c.req.param('code');
+  const code = canonicalProductCode(c.req.param('code'));
   let body;
   try { body = await c.req.json(); }
   catch { return c.json({ error: '無法解析 JSON' }, 400); }
   if (!body || typeof body.data !== 'object' || body.data === null) {
     return c.json({ error: '缺少 data' }, 400);
   }
+  const dataErr = validateProductData(code, body.data);
+  if (dataErr) return c.json({ error: dataErr }, 400);
+  body.data.code = code;
 
   const existingRaw = await c.env.CACHE.get(`product:${code}`);
   const existing = existingRaw ? JSON.parse(existingRaw) : null;
@@ -758,8 +830,6 @@ app.put('/api/products/:code', async (c) => {
   const record = { code, data: body.data, updatedAt: now, updatedBy };
   await c.env.CACHE.put(`product:${code}`, JSON.stringify(record));
 
-  const listRaw = await c.env.CACHE.get('product:list');
-  const list = listRaw ? JSON.parse(listRaw) : [];
   const summary = {
     code,
     name:   String(body.data.name || ''),
@@ -768,16 +838,14 @@ app.put('/api/products/:code', async (c) => {
     updatedAt: now,
     updatedBy,
   };
-  const at = list.findIndex(x => x.code === code);
-  if (at >= 0) list[at] = summary; else list.unshift(summary);
-  await c.env.CACHE.put('product:list', JSON.stringify(list));
+  const idx = await indexFetch(c.env, '/upsert', {
+    code,
+    summary,
+    entries: productItemEntries(code, body.data),
+  });
+  if (!idx.ok) return c.json({ error: '商品已寫入，但清單索引更新失敗，請按〔重建索引〕' }, 500);
 
-  const itemsRaw = await c.env.CACHE.get('product:items');
-  const items = itemsRaw ? JSON.parse(itemsRaw) : {};
-  mergeItems(items, code, body.data);
-  await c.env.CACHE.put('product:items', JSON.stringify(items));
-
-  return c.json({ ok: true, updatedAt: now });
+  return c.json({ ok: true, updatedAt: now, code });
 });
 
 // PUT /api/products — 批次儲存（上傳本機資料用）
@@ -815,8 +883,9 @@ app.put('/api/products', async (c) => {
   const CHUNK = 20;
   for (let i = 0; i < items.length; i += CHUNK) {
     await Promise.all(items.slice(i, i + CHUNK).map(async (item) => {
-      const code = String((item && item.code) || '').trim();
-      if (!code || !item.data || typeof item.data !== 'object') { invalid.push(code || '(無編號)'); return; }
+      const code = canonicalProductCode((item && item.code) || '');
+      if (!code || !item.data || typeof item.data !== 'object' || validateProductCode(code)) { invalid.push(code || '(無編號)'); return; }
+      item.data.code = code;
 
       if (skipExisting || !force) {
         const existingRaw = await c.env.CACHE.get(`product:${code}`);
@@ -843,28 +912,25 @@ app.put('/api/products', async (c) => {
   }
 
   if (summaries.length) {
-    const listRaw = await c.env.CACHE.get('product:list');
-    const list = listRaw ? JSON.parse(listRaw) : [];
-    summaries.forEach((sm) => {
-      const at = list.findIndex(x => x.code === sm.code);
-      if (at >= 0) list[at] = sm; else list.unshift(sm);
+    const summaryByCode = new Map(summaries.map((s) => [s.code, s]));
+    await indexFetch(c.env, '/bulk', {
+      records: items2.map(({ code, data }) => ({
+        code,
+        data,
+        summary: summaryByCode.get(code),
+        entries: productItemEntries(code, data),
+      })),
     });
-    await c.env.CACHE.put('product:list', JSON.stringify(list));
-
-    const itemsRaw = await c.env.CACHE.get('product:items');
-    const items = itemsRaw ? JSON.parse(itemsRaw) : {};
-    items2.forEach(({ code, data }) => mergeItems(items, code, data));
-    await c.env.CACHE.put('product:items', JSON.stringify(items));
   }
 
   return c.json({ ok: true, saved, skipped, conflicts, invalid, updatedAt: now });
 });
 
 // POST /api/products/sync-stock — 每天從 USALE 同步「庫存數量」與「銷售模式」
-// body: { items: [{ barcode, stock, salesMode }], updatedBy }
+// body: { items: [{ barcode, code, stock, salesMode }], updatedBy }
 // 只動這兩個欄位，其餘（售價、標籤、圖片、複合商品…）一律不碰——
 // ERP 沒有那些資料，全量覆蓋會把同仁在這裡調好的東西殺掉。
-// 用品項條碼定位：product:items 已經有「條碼 → 商品編號＋第幾個規格」。
+// 比對規則：有品項條碼就先對條碼；條碼空白才退回商品編號。
 const SALES_MODES = ['可追', '售完', '下架'];
 
 app.post('/api/products/sync-stock', async (c) => {
@@ -875,28 +941,43 @@ app.post('/api/products/sync-stock', async (c) => {
   if (!items) return c.json({ error: '缺少 items' }, 400);
   if (items.length > 5000) return c.json({ error: `一次最多 5000 筆，收到 ${items.length}` }, 400);
 
-  const itemsRaw = await c.env.CACHE.get('product:items');
-  const index = itemsRaw ? JSON.parse(itemsRaw) : {};
+  let index = {};
+  try {
+    const got = await indexFetch(c.env, '/items');
+    if (got.ok) index = got.data.items || {};
+  } catch { /* fallback */ }
+  if (!Object.keys(index).length) {
+    const itemsRaw = await c.env.CACHE.get('product:items');
+    index = itemsRaw ? JSON.parse(itemsRaw) : {};
+  }
   if (!Object.keys(index).length) {
     return c.json({ error: '品項索引是空的，請先在共用商品庫按〔重建索引〕' }, 409);
   }
+  const lookup = buildItemLookup(index);
 
   // 依商品分群，一個商品只讀寫一次，即使它有多個規格在這批裡
   const byCode = new Map();
   const notFound = [];
   const badMode = [];
   for (const it of items) {
-    const barcode = String((it && it.barcode) || '').trim().toUpperCase();
-    if (!barcode) continue;
-    const e = index[barcode];
-    if (!e) { if (notFound.length < 200) notFound.push(barcode); continue; }
+    const matched = matchStockRow(it, lookup);
+    if (matched.skip) continue;
+    if (!matched.ok) { if (notFound.length < 200) notFound.push(matched.key || matched.reason); continue; }
+    const e = matched.entry;
+    const label = matched.key;
     const mode = it.salesMode == null ? null : String(it.salesMode).trim();
     if (mode && !SALES_MODES.includes(mode)) {
-      if (badMode.length < 50) badMode.push(`${barcode}：${mode}`);
+      if (badMode.length < 50) badMode.push(`${label}：${mode}`);
       continue;
     }
     if (!byCode.has(e.code)) byCode.set(e.code, []);
-    byCode.get(e.code).push({ barcode, idx: e.idx, stock: it.stock, salesMode: mode });
+    byCode.get(e.code).push({
+      barcode: String(e.barcode || it.barcode || '').trim().toUpperCase(),
+      idx: e.idx,
+      stock: it.stock,
+      salesMode: mode,
+      via: matched.via,
+    });
   }
 
   const now = new Date().toISOString();
@@ -917,7 +998,9 @@ app.post('/api/products/sync-stock', async (c) => {
 
       for (const u of byCode.get(code)) {
         // 先用條碼對，對不到才退回索引記的位置——規格增刪過的話位置會跑掉
-        let v = variants.find(x => String(x.barcode || '').trim().toUpperCase() === u.barcode);
+        let v = u.barcode
+          ? variants.find(x => String(x.barcode || '').trim().toUpperCase() === u.barcode)
+          : null;
         if (!v) v = variants[u.idx - 1];
         if (!v) continue;
         // 寫進 usale* 專屬欄位：這是「ERP 現在的實況」，只給人看。
@@ -939,24 +1022,15 @@ app.post('/api/products/sync-stock', async (c) => {
 
   // 摘要清單的時間戳與品項索引都要跟著動，但整批各只寫一次
   if (changedCodes.length) {
-    const listRaw = await c.env.CACHE.get('product:list');
-    if (listRaw) {
-      const list = JSON.parse(listRaw);
-      const set = new Set(changedCodes);
-      list.forEach(x => { if (set.has(x.code)) { x.updatedAt = now; x.updatedBy = updatedBy; } });
-      await c.env.CACHE.put('product:list', JSON.stringify(list));
-    }
-
-    // 複合商品的缺貨提醒讀的是品項索引，不更新的話會一直顯示舊狀態
-    const itemsRaw2 = await c.env.CACHE.get('product:items');
-    if (itemsRaw2) {
-      const map = JSON.parse(itemsRaw2);
-      for (const code of changedCodes) {
-        const raw = await c.env.CACHE.get(`product:${code}`);
-        if (raw) mergeItems(map, code, JSON.parse(raw).data);
+    const records = [];
+    for (const code of changedCodes) {
+      const raw = await c.env.CACHE.get(`product:${code}`);
+      if (raw) {
+        const data = JSON.parse(raw).data;
+        records.push({ code, entries: productItemEntries(code, data) });
       }
-      await c.env.CACHE.put('product:items', JSON.stringify(map));
     }
+    await indexFetch(c.env, '/touch', { codes: changedCodes, now, updatedBy, records });
   }
 
   return c.json({
@@ -973,51 +1047,54 @@ app.post('/api/products/sync-stock', async (c) => {
   });
 });
 
-// POST /api/products/rebuild-list — 依現有的 product:<code> 重建摘要清單
-// 摘要多了 tags 欄位，舊資料的清單沒有；重存一次太麻煩，用這支一次補齊。
+// POST /api/products/rebuild-list — 依 KV 裡實際存在的 product:<code> 重建摘要清單
+// 不能只從 product:list 出發：併發寫入若曾讓清單漏筆，漏掉的商品永遠補不回來。
 app.post('/api/products/rebuild-list', async (c) => {
   const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
   if (!role) return c.json({ error: '未授權' }, 401);
 
-  const listRaw = await c.env.CACHE.get('product:list');
-  const list = listRaw ? JSON.parse(listRaw) : [];
+  let list = [];
+  try {
+    const got = await indexFetch(c.env, '/list');
+    if (got.ok) list = got.data.list || [];
+  } catch { /* fallback */ }
+  if (!list.length) {
+    const listRaw = await c.env.CACHE.get('product:list');
+    list = listRaw ? JSON.parse(listRaw) : [];
+  }
+
+  const kvCodes = await listKvProductCodes(c.env);
+  const codes = [...new Set([...kvCodes, ...list.map((it) => it.code).filter(Boolean)])];
+  const summaryByCode = new Map(list.map((it) => [it.code, it]));
   const rebuilt = [];
   const missing = [];
+  const items = {};
 
   const CHUNK = 20;
-  for (let i = 0; i < list.length; i += CHUNK) {
-    const part = await Promise.all(list.slice(i, i + CHUNK).map(async (it) => {
-      const raw = await c.env.CACHE.get(`product:${it.code}`);
-      // 讀不到完整資料就保留原摘要、標籤給空陣列——直接從清單移除等於偷偷刪資料
-      if (!raw) { missing.push(it.code); return { ...it, tags: Array.isArray(it.tags) ? it.tags : [] }; }
+  for (let i = 0; i < codes.length; i += CHUNK) {
+    const part = await Promise.all(codes.slice(i, i + CHUNK).map(async (code) => {
+      const raw = await c.env.CACHE.get(`product:${code}`);
+      const prev = summaryByCode.get(code) || {};
+      if (!raw) {
+        if (prev.code) { missing.push(code); return { ...prev, tags: Array.isArray(prev.tags) ? prev.tags : [] }; }
+        return null;
+      }
       const rec = JSON.parse(raw);
+      mergeItems(items, code, rec.data);
       return {
-        code: it.code,
-        name:   String((rec.data && rec.data.name) || it.name || ''),
-        vendor: String((rec.data && rec.data.vendor) || it.vendor || ''),
+        code,
+        name:   String((rec.data && rec.data.name) || prev.name || ''),
+        vendor: String((rec.data && rec.data.vendor) || prev.vendor || ''),
         tags:   productTags(rec.data),
-        updatedAt: rec.updatedAt || it.updatedAt || '',
-        updatedBy: rec.updatedBy || it.updatedBy || '',
+        updatedAt: rec.updatedAt || prev.updatedAt || '',
+        updatedBy: rec.updatedBy || prev.updatedBy || '',
       };
     }));
     rebuilt.push(...part.filter(Boolean));
   }
 
-  await c.env.CACHE.put('product:list', JSON.stringify(rebuilt));
-
-  // 品項索引也一起重建：複合商品比對成員靠它，舊資料寫入時還沒有這個索引
-  const items = {};
-  for (let i = 0; i < list.length; i += CHUNK) {
-    await Promise.all(list.slice(i, i + CHUNK).map(async (it) => {
-      const raw = await c.env.CACHE.get(`product:${it.code}`);
-      if (!raw) return;
-      const rec = JSON.parse(raw);
-      mergeItems(items, it.code, rec.data);
-    }));
-  }
-  await c.env.CACHE.put('product:items', JSON.stringify(items));
-
-  return c.json({ ok: true, count: rebuilt.length, items: Object.keys(items).length, missing });
+  await indexFetch(c.env, '/rebuild', { list: rebuilt, items });
+  return c.json({ ok: true, count: rebuilt.length, items: Object.keys(items).length, missing, scanned: kvCodes.length });
 });
 
 // ===== 複合商品（組合品）=====
@@ -1181,6 +1258,10 @@ const CODE_RE = /^(SH|CF)([01]S)(\d{4})/;
 
 app.get('/api/codes', async (c) => {
   if (!validateProductToken(c.req.header('X-Quote-Token'), c.env)) return c.json({ error: '未授權' }, 401);
+  try {
+    const got = await indexFetch(c.env, '/seq');
+    if (got.ok) return c.json({ ok: true, seq: got.data.seq || {} });
+  } catch { /* fallback */ }
   const raw = await c.env.CACHE.get('codeseq:all');
   return c.json({ ok: true, seq: raw ? JSON.parse(raw) : {} });
 });
@@ -1194,20 +1275,9 @@ app.post('/api/codes/baseline', async (c) => {
   const codes = Array.isArray(body && body.codes) ? body.codes : null;
   if (!codes) return c.json({ error: '缺少 codes' }, 400);
 
-  const raw = await c.env.CACHE.get('codeseq:all');
-  const seq = raw ? JSON.parse(raw) : {};
-  let matched = 0;
-  const unmatched = [];
-  for (const c0 of codes) {
-    const m = CODE_RE.exec(String(c0 || '').trim().toUpperCase());
-    if (!m) { if (unmatched.length < 50) unmatched.push(String(c0)); continue; }
-    matched++;
-    const prefix = m[1] + m[2];
-    const n = parseInt(m[3], 10);
-    if (!(prefix in seq) || n > seq[prefix]) seq[prefix] = n;
-  }
-  await c.env.CACHE.put('codeseq:all', JSON.stringify(seq));
-  return c.json({ ok: true, seq, matched, unmatchedCount: codes.length - matched, unmatched });
+  const got = await indexFetch(c.env, '/baseline', { codes });
+  if (!got.ok) return c.json({ error: got.data.error || '無法更新編號基準' }, got.status || 500);
+  return c.json(got.data);
 });
 
 // POST /api/codes/next — body: { warehouse: "SH", size: "0S", count: 1 }
@@ -1221,55 +1291,21 @@ app.post('/api/codes/next', async (c) => {
   if (!['0S', '1S'].includes(size)) return c.json({ error: '材積只能是 0S 或 1S' }, 400);
   const count = Math.min(Math.max(parseInt((body && body.count) || 1, 10) || 1, 1), 50);
 
-  const prefix = warehouse + size;
-  const raw = await c.env.CACHE.get('codeseq:all');
-  const seq = raw ? JSON.parse(raw) : {};
-
-  // 共用庫裡已經有的編號也算數，免得基準沒灌到就重複發號
-  const listRaw = await c.env.CACHE.get('product:list');
-  const list = listRaw ? JSON.parse(listRaw) : [];
-  const used = new Set();
-  let maxInList = 0;
-  for (const it of list) {
-    const m = CODE_RE.exec(String(it.code || '').toUpperCase());
-    if (!m || m[1] + m[2] !== prefix) continue;
-    used.add(parseInt(m[3], 10));
-    maxInList = Math.max(maxInList, parseInt(m[3], 10));
-  }
-
-  let n = Math.max(seq[prefix] || 0, maxInList);
-  const codes = [];
-  while (codes.length < count) {
-    n++;
-    if (n > 9999) return c.json({ error: `${prefix} 的四位流水號已用到 9999，無法再發號` }, 409);
-    if (used.has(n)) continue;
-    codes.push(prefix + String(n).padStart(4, '0') + '00');
-  }
-
-  seq[prefix] = n;
-  await c.env.CACHE.put('codeseq:all', JSON.stringify(seq));
-  return c.json({ ok: true, codes, prefix, next: n });
+  const got = await indexFetch(c.env, '/next-codes', { warehouse, size, count });
+  if (!got.ok) return c.json({ error: got.data.error || '發號失敗' }, got.status || 500);
+  return c.json(got.data);
 });
 
-// DELETE /api/products/:code  (一般通行碼即可刪除)
+// DELETE /api/products/:code  （僅管理員可刪，PM 個人通行碼不行）
 app.delete('/api/products/:code', async (c) => {
   const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
   if (!role) return c.json({ error: '未授權' }, 401);
+  if (role !== 'admin') return c.json({ error: '需要管理員權限才能刪除商品' }, 403);
 
-  const code = c.req.param('code');
+  const code = canonicalProductCode(c.req.param('code'));
   await c.env.CACHE.delete(`product:${code}`);
-
-  const listRaw = await c.env.CACHE.get('product:list');
-  if (listRaw) {
-    const list = JSON.parse(listRaw).filter(x => x.code !== code);
-    await c.env.CACHE.put('product:list', JSON.stringify(list));
-    const itemsRaw = await c.env.CACHE.get('product:items');
-    if (itemsRaw) {
-      const items = JSON.parse(itemsRaw);
-      for (const k of Object.keys(items)) if (items[k] && items[k].code === code) delete items[k];
-      await c.env.CACHE.put('product:items', JSON.stringify(items));
-    }
-  }
+  if (code !== c.req.param('code')) await c.env.CACHE.delete(`product:${c.req.param('code')}`);
+  await indexFetch(c.env, '/delete', { code });
   return c.json({ ok: true });
 });
 
@@ -1363,6 +1399,34 @@ async function readSku1688Short(env) {
   const raw = await env.CACHE.get(SKU1688_SHORT_KEY);
   return raw ? JSON.parse(raw) : {};
 }
+
+// POST /api/1688/resolve-short  body: { urls: ["https://lihi2.com/xxx", ...] }
+// 只跟隨允許清單內的短網址轉址，有逾時與 hop 上限，避免被當成開放代理。
+app.post('/api/1688/resolve-short', async (c) => {
+  if (!validateProductToken(c.req.header('X-Quote-Token'), c.env)) return c.json({ error: '未授權' }, 401);
+  let body;
+  try { body = await c.req.json(); } catch { return c.json({ error: '無法解析 JSON' }, 400); }
+  const urls = Array.isArray(body && body.urls) ? body.urls.slice(0, 40) : null;
+  if (!urls) return c.json({ error: '缺少 urls' }, 400);
+
+  const shortAll = await readSku1688Short(c.env);
+  const results = [];
+  for (const raw of urls) {
+    const parsed = parseVendorCode(String(raw || ''), shortAll);
+    if (parsed.offerId) {
+      results.push({ url: parsed.url || raw, offerId: parsed.offerId, cached: true, kind: parsed.kind });
+      continue;
+    }
+    const resolved = await resolveShortlink(parsed.url || raw, { timeoutMs: 8000, maxHops: 6 });
+    results.push(resolved);
+    if (resolved.ok && resolved.offerId && parsed.url) {
+      shortAll[parsed.url] = resolved.offerId;
+      if (parsed.rawUrl) shortAll[parsed.rawUrl] = resolved.offerId;
+    }
+  }
+  await c.env.CACHE.put(SKU1688_SHORT_KEY, JSON.stringify(shortAll));
+  return c.json({ ok: true, results, shortLinks: shortAll });
+});
 
 // GET /api/1688/skus            取得全部
 // GET /api/1688/skus?id=123456  取得單一 offer
