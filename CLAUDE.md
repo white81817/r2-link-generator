@@ -363,7 +363,7 @@ Google Ads 的資料由 `google-ads-script/push-to-didibox.js` 推送，這是�
 
 詳細設定步驟見 `google-ads-script/README.md`。
 
-- `POST /api/performance` 只收**老闆通行碼**，PM 個人通行碼（PW_*）沒有寫入權限。
+- 績效儀表板所有端點（`/api/performance`、`/api/performance/snapshot`、`/api/ads`、`/api/google-ads`）均只收**老闆通行碼**（QUOTE_ADMIN_PASSWORD）。PM 個人通行碼（PW_*）無法存取績效儀表板，但仍可用於產品建立功能。
 - 官網廣告費 = Meta（儀表板廣告區塊的四個人名＋共用）＋ Google，Google 全部進共用；
   **共用欄位要自己先把 Google 加進去再輸入**，腳本不會自己加。
   共用再由 `calc_script.py` 依各 PM **官網業績**比例分攤。

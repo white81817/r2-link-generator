@@ -523,11 +523,15 @@ function validateQuoteToken(token, env) {
 // 產品建立（共用商品庫 / 1688 SKU 查詢）用的驗證：
 // 除了報價單那兩組通行碼，四位 PM 的個人通行碼（PW_*）也可通行，權限視為一般使用者。
 // 報價單本身仍只認 QUOTE_PASSWORD / QUOTE_ADMIN_PASSWORD，不受影響。
+// 注意：PW_* 不再能存取績效儀表板，但在此仍可存取產品建立功能。
 function validateProductToken(token, env) {
   const quoteRole = validateQuoteToken(token, env);
   if (quoteRole) return quoteRole;
-  const perf = validatePerfToken(token, env);   // PW_PETER / PW_YUKI / PW_KAI / PW_PATTY
-  if (perf) return perf.role === 'owner' ? 'admin' : 'user';
+  // PW_* 個人通行碼：可存取產品建立，但不再能存取績效儀表板
+  for (const pm of ['Peter', 'Yuki', 'Kai', 'Patty']) {
+    const pw = env['PW_' + pm.toUpperCase()];
+    if (pw && token === pw) return 'user';
+  }
   return null;
 }
 
@@ -1513,28 +1517,17 @@ app.delete('/api/1688/skus', async (c) => {
 });
 
 // ── 績效儀表板 ────────────────────────────────────────────────────────────────
-// 資料為機密（各 PM 業績/毛利/庫存），一律需通行碼，且 PM 只看得到自己的。
-// Cloudflare secrets：
-//   QUOTE_ADMIN_PASSWORD → 老闆：看全部 + 唯一可寫入（沿用既有那組）
-//   PW_PETER             → 主管(Peter)：看全部，不可寫入
-//   PW_YUKI / PW_KAI / PW_PATTY → 各 PM：只看得到自己
+// 資料為機密（各 PM 業績/毛利/庫存），僅限老闆（QUOTE_ADMIN_PASSWORD）存取。
+// PW_* 個人通行碼不再能存取績效儀表板，但仍可用於產品建立（validateProductToken）。
 const PERF_KEY = 'perf:data';
 const PERF_PMS = ['Peter', 'Yuki', 'Kai', 'Patty'];
 
-// 回傳 { role:'owner' } / { role:'admin', pm } / { role:'pm', pm } / null
-// owner 與 admin 都看全部；只有 owner 能寫入。
+// 績效儀表板驗證：僅 QUOTE_ADMIN_PASSWORD 可通過，回傳 { role:'owner' }；其餘回傳 null。
 function validatePerfToken(token, env) {
   if (!token) return null;
   if (env.QUOTE_ADMIN_PASSWORD && token === env.QUOTE_ADMIN_PASSWORD) return { role: 'owner' };
-  if (env.PW_PETER && token === env.PW_PETER) return { role: 'admin', pm: 'Peter' };
-  for (const pm of ['Yuki', 'Kai', 'Patty']) {
-    const pw = env['PW_' + pm.toUpperCase()];
-    if (pw && token === pw) return { role: 'pm', pm };
-  }
   return null;
 }
-
-const perfCanSeeAll = auth => auth.role === 'owner' || auth.role === 'admin';
 
 async function readPerf(env) {
   const raw = await env.CACHE.get(PERF_KEY);
@@ -1553,20 +1546,12 @@ app.post('/api/performance/auth', async (c) => {
   return c.json(auth);
 });
 
-// GET /api/performance  → 依角色回傳：admin 全部、pm 只有自己
+// GET /api/performance  → 僅老闆可存取，回傳全部資料
 app.get('/api/performance', async (c) => {
   const auth = validatePerfToken(c.req.header('X-Perf-Token'), c.env);
   if (!auth) return c.json({ error: '未授權' }, 401);
-
   const all = await readPerf(c.env);
-  if (perfCanSeeAll(auth)) return c.json({ ...auth, ...all });
-
-  // PM：只保留自己的欄位
-  const months = {};
-  for (const [m, rows] of Object.entries(all.months)) {
-    if (rows && rows[auth.pm]) months[m] = { [auth.pm]: rows[auth.pm] };
-  }
-  return c.json({ ...auth, generated: all.generated, age_th: all.age_th, months });
+  return c.json({ ...auth, ...all });
 });
 
 // POST /api/performance  body: { generated?, age_th?, months:{ '2026-07': { Peter:{...}, ... } } }

@@ -7293,7 +7293,7 @@ ${co.bank?`<div class="bank">
 
   <!-- =================== 績效儀表板 Tab =================== -->
   <!-- 資料存於 didibox-api 的 KV（key: perf:data），由自動化腳本 POST 進去。
-       通行碼分兩種：主管密碼看全部；各 PM 密碼只看得到自己（後端就過濾好了）。 -->
+       僅限老闆通行碼（QUOTE_ADMIN_PASSWORD）可存取。 -->
   <!-- ========== 1688 採購 ========== -->
 
   <!-- =================== 複合商品腳本 =================== -->
@@ -7834,10 +7834,7 @@ ${co.bank?`<div class="bank">
       perfData = data; perfRole = data.role || ''; perfMe = data.pm || '';
       document.getElementById('perf-lock').style.display = 'none';
       document.getElementById('perf-main').style.display = 'block';
-      document.getElementById('perfRoleTag').textContent =
-        perfRole === 'owner' ? '老闆檢視（全部PM）'
-        : perfRole === 'admin' ? '主管檢視（全部PM）'
-        : `${perfMe} 個人檢視`;
+      document.getElementById('perfRoleTag').textContent = '老闆檢視（全部PM）';
 
       perfRenderLiveStock();       // 即時區：最新快照
       perfRenderSnapshots();       // 即時區：快照走勢
