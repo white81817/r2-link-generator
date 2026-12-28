@@ -6,3 +6,11 @@ account_id = "061be64b879c46136a4f12bf3792921d"
 [[kv_namespaces]]
 binding = "CACHE"
 id = "ea7d1f4f4ab5463aa9829e34d7003efc"
+
+[[durable_objects.bindings]]
+name = "PRODUCT_INDEX"
+class_name = "ProductIndex"
+
+[[migrations]]
+tag = "v1-product-index"
+new_sqlite_classes = ["ProductIndex"]
