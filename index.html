@@ -288,6 +288,14 @@
     .hover\:text-sky-700:hover{color:#0369a1}
     .text-sky-800{color:#075985}
     .hover\:text-sky-800:hover{color:#075985}
+    .text-teal-600{color:#0d9488}
+    .hover\:text-teal-600:hover{color:#0d9488}
+    .text-teal-700{color:#0f766e}
+    .hover\:text-teal-700:hover{color:#0f766e}
+    .text-teal-800{color:#115e59}
+    .hover\:text-teal-800:hover{color:#115e59}
+    .border-teal-500{border-color:#14b8a6}
+    .hover\:border-teal-500:hover{border-color:#14b8a6}
 </style>
 </head>
 <body>
@@ -303,6 +311,7 @@
     <button class="tab-btn" onclick="switchTab('quote')">📝 報價單</button>
     <button class="tab-btn" onclick="switchTab('perf')">📊 績效儀表板</button>
     <button class="tab-btn" onclick="switchTab('po1688')">🛒 1688 採購</button>
+    <button class="tab-btn" onclick="switchTab('dev-drafts')">🔬 選品／開發中</button>
   </div>
 
   <!-- ========== 連結產生器 ========== -->
@@ -555,7 +564,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
 
   <!-- =================== 分頁切換腳本 =================== -->
   <script>
-    const TAB_IDS = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688'];
+    const TAB_IDS = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688', 'dev-drafts'];
     function switchTab(tab) {
       TAB_IDS.forEach(id => {
         document.getElementById('tab-' + id).style.display = (id === tab) ? 'block' : 'none';
@@ -569,6 +578,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       if (tab === 'combo' && typeof initComboTab === 'function') initComboTab();
       if (tab === 'quote' && typeof initQuoteTab === 'function') initQuoteTab();
       if (tab === 'perf'  && typeof initPerfTab  === 'function') initPerfTab();
+      if (tab === 'dev-drafts' && typeof initDevDraftsTab === 'function') initDevDraftsTab();
     }
 
     document.addEventListener('DOMContentLoaded', function() {
@@ -4655,6 +4665,9 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       }
       if (ok) {
         clearDraft();
+        if (typeof markDevDraftConvertedIfPending === 'function') {
+          await markDevDraftConvertedIfPending(code);
+        }
         status.textContent = `☁️ 已儲存到共用庫（${code}）`
           + (comboRes.created ? `，另建立 ${comboRes.created} 個複合商品` : '');
       }
@@ -8133,6 +8146,141 @@ ${co.bank?`<div class="bank">
     </div>
   </div>
 
+  <!-- ========== 選品／開發中 ========== -->
+  <div id="tab-dev-drafts" style="display:none" class="bg-gray-50 min-h-screen">
+    <div class="max-w-6xl mx-auto p-6">
+      <div class="flex flex-wrap items-center gap-3 mb-4">
+        <button id="devdraftNewBtn" onclick="newDevDraft()" class="hidden bg-teal-600 text-white px-5 py-2 rounded-lg hover:bg-teal-700 font-medium shadow">
+          ＋ 新增草稿
+        </button>
+        <h1 class="text-2xl font-bold text-gray-800">🔬 選品／開發中</h1>
+        <span class="text-xs text-gray-400">草稿與正式商品庫分開存放，轉正式時不會自動取號或儲存</span>
+      </div>
+
+      <div class="bg-white rounded-lg shadow-md p-4 mb-6">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-semibold text-gray-600">🔐 通行碼<span class="font-normal text-gray-400 text-xs ml-2">老闆／PM 通行碼，與共用商品庫相同</span></h3>
+          <span id="devdraftStatus" class="text-xs text-gray-400">未連線</span>
+        </div>
+        <div id="devdraftLogin" class="flex flex-wrap items-end gap-2">
+          <div>
+            <label class="block text-xs text-gray-500 mb-0.5">通行碼</label>
+            <input id="devdraftPassword" type="password" class="border rounded px-2 py-1 text-sm w-40" placeholder="輸入通行碼">
+          </div>
+          <div>
+            <label class="block text-xs text-gray-500 mb-0.5">你的名字<span class="text-gray-400">（記錄誰改的）</span></label>
+            <input id="devdraftUser" type="text" class="border rounded px-2 py-1 text-sm w-32" placeholder="例：Adam">
+          </div>
+          <button onclick="devdraftLogin()" class="bg-teal-600 text-white px-4 py-1.5 rounded text-sm hover:bg-teal-700">連線</button>
+        </div>
+        <div id="devdraftPanel" class="hidden">
+          <div class="flex flex-wrap items-center gap-2 mb-3">
+            <input id="devdraftSearch" type="text" class="border rounded px-2 py-1 text-xs w-56" placeholder="🔍 搜尋品名、品牌、供應商" oninput="renderDevDraftList()">
+            <button onclick="refreshDevDraftList()" class="text-xs bg-gray-100 hover:bg-gray-200 rounded px-3 py-1">🔄 重新整理</button>
+            <button onclick="devdraftLogout()" class="text-xs text-gray-500 hover:text-red-500">登出</button>
+          </div>
+          <div id="devdraftStatusPills" class="flex flex-wrap gap-2 mb-3"></div>
+          <div id="devdraftList" class="overflow-x-auto"></div>
+        </div>
+      </div>
+
+      <div id="devdraftEditBox" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-start justify-center overflow-y-auto pt-20 pb-6" style="z-index:200">
+        <div class="bg-white rounded-lg shadow-xl w-full max-w-3xl mx-4 max-h-[calc(100vh-6rem)] overflow-y-auto">
+          <div class="sticky top-0 bg-white px-6 py-4 border-b flex justify-between items-center">
+            <h3 class="text-lg font-semibold text-gray-800" id="devdraftEditTitle">新增草稿</h3>
+            <button onclick="hideDevDraftEditBox()" class="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
+          </div>
+          <div class="p-6 space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="md:col-span-2">
+                <label class="block text-xs text-gray-500 mb-1">品名 <span class="text-red-500">*</span></label>
+                <input id="dd_name" type="text" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="輸入商品名稱">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">品牌</label>
+                <input id="dd_brand" type="text" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="品牌">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">分類</label>
+                <input id="dd_category" type="text" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="分類">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">狀態</label>
+                <select id="dd_status" class="border rounded px-2 py-1.5 text-sm w-full">
+                  <option value="評估中">評估中</option>
+                  <option value="打樣中">打樣中</option>
+                  <option value="待核准">待核准</option>
+                  <option value="已轉正式">已轉正式</option>
+                  <option value="暫緩">暫緩</option>
+                  <option value="淘汰">淘汰</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">供應商／廠家</label>
+                <input id="dd_supplierName" type="text" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="供應商名稱">
+              </div>
+              <div class="md:col-span-2">
+                <label class="block text-xs text-gray-500 mb-1">來源網址</label>
+                <input id="dd_sourceUrl" type="text" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="1688 或其他來源網址">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">起訂量 MOQ</label>
+                <input id="dd_moq" type="number" step="1" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="例如 2">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">交期</label>
+                <input id="dd_leadTime" type="text" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="例如 7～10 天">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">進貨單價（RMB）</label>
+                <input id="dd_unitCostRmb" type="number" step="0.01" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="¥" oninput="updateDevDraftCostHelper()">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">單件運費／關稅（TWD）</label>
+                <input id="dd_shippingPerUnitTwd" type="number" step="0.01" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="NT$" oninput="updateDevDraftCostHelper()">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">落地成本（TWD）</label>
+                <input id="dd_landedCostTwd" type="text" class="border rounded px-2 py-1.5 text-sm w-full bg-gray-50" readonly>
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">預計售價（TWD）</label>
+                <input id="dd_targetPriceTwd" type="number" step="1" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="NT$" oninput="updateDevDraftCostHelper()">
+              </div>
+              <div class="md:col-span-2">
+                <label class="block text-xs text-gray-500 mb-1">預估毛利率</label>
+                <div id="dd_marginResult" class="bg-gray-50 rounded px-3 py-2 text-sm text-gray-600">輸入進貨單價與預計售價後自動試算</div>
+              </div>
+              <div class="md:col-span-2">
+                <label class="block text-xs text-gray-500 mb-1">評估備註／競品觀察</label>
+                <textarea id="dd_notes" class="border rounded px-2 py-1.5 text-sm w-full" rows="3" placeholder="評估備註"></textarea>
+              </div>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <label class="block text-xs text-gray-500">規格</label>
+                <button type="button" onclick="addDevDraftSpec()" class="text-xs text-teal-600 hover:text-teal-800">＋ 新增規格</button>
+              </div>
+              <div id="dd_specs" class="space-y-2"></div>
+            </div>
+          </div>
+          <div class="sticky bottom-0 bg-white px-4 py-4 border-t flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <span id="dd_id" class="text-xs text-gray-400"></span>
+              <span id="dd_convertedTo" class="text-xs text-green-600 ml-2"></span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="deleteDevDraft()" id="dd_deleteBtn" class="bg-red-500 text-white px-4 py-1.5 rounded text-sm hover:bg-red-600 hidden">刪除</button>
+              <button type="button" onclick="convertToProduct()" id="dd_convertBtn" class="bg-emerald-600 text-white px-4 py-1.5 rounded text-sm hover:bg-emerald-700 hidden">轉正式商品</button>
+              <button type="button" onclick="saveDevDraft()" class="bg-teal-600 text-white px-4 py-1.5 rounded text-sm hover:bg-teal-700">儲存</button>
+              <button type="button" onclick="hideDevDraftEditBox()" class="bg-gray-200 text-gray-700 px-4 py-1.5 rounded text-sm hover:bg-gray-300">取消</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="tab-po1688" style="display:none" class="bg-gray-50 min-h-screen">
     <div class="max-w-6xl mx-auto p-6">
       <h2 class="text-xl font-semibold text-gray-700 mb-1">🛒 1688 採購單</h2>
@@ -8893,6 +9041,426 @@ ${co.bank?`<div class="bank">
       const { ok, data } = await perfApi('/api/performance');
       if (ok) perfApply(data); else { perfToken = ''; localStorage.removeItem(PERF_TOKEN_KEY); }
     }
+  </script>
+
+  <!-- =================== 選品／開發中腳本 =================== -->
+  <script>
+    const DEVDRAFT_API = 'https://didibox-api.adam-061.workers.dev';
+    const DEVDRAFT_STATUSES = ['評估中', '打樣中', '待核准', '已轉正式', '暫緩', '淘汰'];
+    const DEVDRAFT_PENDING_KEY = 'pendingDevDraftConvert';
+    const DEVDRAFT_CNY_RATE = 4.55;
+
+    let devdraftList = [];
+    let devdraftEditing = null;
+    let devdraftStatusFilter = '';
+
+    function escHtml(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function draftToken() {
+      return (typeof shareToken === 'string' && shareToken) || localStorage.getItem('productShareToken') || '';
+    }
+
+    function draftUser() {
+      return (document.getElementById('devdraftUser') || {}).value
+        || localStorage.getItem('productShareUser')
+        || localStorage.getItem('devdraftUser')
+        || '';
+    }
+
+    function setDevdraftStatus(msg, cls) {
+      const el = document.getElementById('devdraftStatus');
+      if (!el) return;
+      el.textContent = msg;
+      el.className = 'text-xs ' + (cls || 'text-gray-400');
+    }
+
+    async function devdraftApi(path, options) {
+      const token = draftToken();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), (options && options.timeout) || 30000);
+      try {
+        const res = await fetch(DEVDRAFT_API + path, {
+          ...(options || {}),
+          signal: ctrl.signal,
+          headers: { 'Content-Type': 'application/json', 'X-Quote-Token': token, ...((options && options.headers) || {}) },
+        });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data };
+      } catch (e) {
+        return { ok: false, status: 0, data: { error: e.message } };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function calcDraftLandedCost(unitCostRmb, shippingPerUnitTwd) {
+      if (unitCostRmb === '' || unitCostRmb == null || Number.isNaN(Number(unitCostRmb))) return null;
+      const ship = shippingPerUnitTwd === '' || shippingPerUnitTwd == null ? 0 : Number(shippingPerUnitTwd) || 0;
+      return Math.round((Number(unitCostRmb) * DEVDRAFT_CNY_RATE + ship) * 100) / 100;
+    }
+
+    function calcDraftMarginPct(targetPriceTwd, landedCostTwd) {
+      const sell = Number(targetPriceTwd);
+      const cost = Number(landedCostTwd);
+      if (!sell || sell <= 0 || Number.isNaN(cost)) return null;
+      const flags = { isChina: true };
+      const margin = (typeof calcMargin === 'function')
+        ? calcMargin(sell, cost, flags)
+        : ((sell + (sell < 1000 ? 80 : 0) - cost - (100 + sell * 0.125 + (sell * 0.25 * 0.11 + 12 * 0.08 + 80 * 0.03 + 100 * 0.11))) / (sell + (sell < 1000 ? 80 : 0)));
+      return Math.round(margin * 1000) / 10;
+    }
+
+    function updateDevDraftCostHelper() {
+      const landed = calcDraftLandedCost(
+        document.getElementById('dd_unitCostRmb').value,
+        document.getElementById('dd_shippingPerUnitTwd').value
+      );
+      const sell = document.getElementById('dd_targetPriceTwd').value;
+      document.getElementById('dd_landedCostTwd').value = landed == null ? '' : String(landed);
+      const pct = calcDraftMarginPct(sell, landed);
+      const box = document.getElementById('dd_marginResult');
+      if (pct == null) {
+        box.textContent = '輸入進貨單價與預計售價後自動試算';
+        box.className = 'bg-gray-50 rounded px-3 py-2 text-sm text-gray-600';
+        return;
+      }
+      const light = pct >= 39 ? '🟢' : '🔴';
+      box.textContent = `落地成本 NT$${landed}　預估毛利率 ${pct}% ${light}（匯率 ${DEVDRAFT_CNY_RATE}，公式同產品建立）`;
+      box.className = 'bg-gray-50 rounded px-3 py-2 text-sm ' + (pct >= 39 ? 'text-green-700' : 'text-red-500');
+    }
+
+    async function devdraftLogin() {
+      const pwd = document.getElementById('devdraftPassword').value.trim();
+      const user = document.getElementById('devdraftUser').value.trim();
+      if (!pwd) { alert('請輸入通行碼'); return; }
+      if (!user) { alert('請輸入你的名字'); return; }
+      if (typeof shareToken === 'string') shareToken = pwd;
+      localStorage.setItem('productShareToken', pwd);
+      localStorage.setItem('productShareUser', user);
+      localStorage.setItem('devdraftUser', user);
+      setDevdraftStatus('連線中…');
+      const { ok, status, data } = await devdraftApi('/api/dev-drafts');
+      if (!ok) {
+        if (typeof shareToken === 'string') shareToken = '';
+        localStorage.removeItem('productShareToken');
+        setDevdraftStatus(status === 401 ? '通行碼錯誤' : `連線失敗（${data.error || status}）`, 'text-red-500');
+        return;
+      }
+      if (typeof shareRole === 'string') shareRole = data.role || shareRole;
+      devdraftList = data.list || [];
+      onDevdraftConnected();
+    }
+
+    function onDevdraftConnected() {
+      document.getElementById('devdraftLogin').classList.add('hidden');
+      document.getElementById('devdraftPanel').classList.remove('hidden');
+      document.getElementById('devdraftNewBtn').classList.remove('hidden');
+      setDevdraftStatus(`已連線（${devdraftList.length} 筆草稿）`, 'text-teal-600');
+      renderDevDraftStatusPills();
+      renderDevDraftList();
+    }
+
+    function devdraftLogout() {
+      if (typeof shareToken === 'string') shareToken = '';
+      localStorage.removeItem('productShareToken');
+      devdraftList = [];
+      document.getElementById('devdraftLogin').classList.remove('hidden');
+      document.getElementById('devdraftPanel').classList.add('hidden');
+      document.getElementById('devdraftNewBtn').classList.add('hidden');
+      setDevdraftStatus('未連線');
+    }
+
+    async function refreshDevDraftList() {
+      if (!draftToken()) return;
+      setDevdraftStatus('重新整理中…');
+      const { ok, data } = await devdraftApi('/api/dev-drafts');
+      if (!ok) { setDevdraftStatus(`重新整理失敗：${data.error || '未知'}`, 'text-red-500'); return; }
+      devdraftList = data.list || [];
+      setDevdraftStatus(`已連線（${devdraftList.length} 筆草稿）`, 'text-teal-600');
+      renderDevDraftList();
+    }
+
+    function renderDevDraftStatusPills() {
+      const wrap = document.getElementById('devdraftStatusPills');
+      const items = ['全部', ...DEVDRAFT_STATUSES];
+      wrap.innerHTML = items.map((label) => {
+        const value = label === '全部' ? '' : label;
+        const on = devdraftStatusFilter === value;
+        const cls = on
+          ? 'text-xs px-3 py-1 rounded-full border border-teal-500 bg-teal-50 text-teal-800 font-medium'
+          : 'text-xs px-3 py-1 rounded-full border border-gray-200 bg-white text-gray-600 hover:border-teal-500';
+        return `<button type="button" class="${cls}" data-status="${escHtml(value)}" onclick="setDevDraftStatusFilter(this.dataset.status)">${escHtml(label)}</button>`;
+      }).join('');
+    }
+
+    function setDevDraftStatusFilter(status) {
+      devdraftStatusFilter = status || '';
+      renderDevDraftStatusPills();
+      renderDevDraftList();
+    }
+
+    function safeHttpUrl(url) {
+      const s = String(url || '').trim();
+      return /^https?:\/\//i.test(s) ? s : '';
+    }
+
+    function renderDevDraftList() {
+      const wrap = document.getElementById('devdraftList');
+      const kw = (document.getElementById('devdraftSearch').value || '').trim().toLowerCase();
+      let filtered = devdraftList.slice();
+      if (kw) {
+        filtered = filtered.filter((d) => [d.name, d.brand, d.supplierName, d.category, d.notes]
+          .some((v) => String(v || '').toLowerCase().includes(kw)));
+      }
+      if (devdraftStatusFilter) filtered = filtered.filter((d) => d.status === devdraftStatusFilter);
+
+      if (!filtered.length) {
+        wrap.innerHTML = '<p class="text-gray-400 text-sm py-4 text-center">沒有符合的草稿</p>';
+        return;
+      }
+
+      const th = 'px-2 py-2 text-left text-xs font-semibold text-gray-500 bg-gray-50 whitespace-nowrap';
+      const td = 'px-2 py-2 text-sm border-b border-gray-100 align-top';
+      wrap.innerHTML = `<table class="min-w-full bg-white rounded-lg shadow overflow-hidden" style="min-width:720px">
+        <thead><tr>
+          <th class="${th}">品名</th><th class="${th}">品牌</th><th class="${th}">狀態</th>
+          <th class="${th}">供應商</th><th class="${th}">來源</th><th class="${th}">MOQ</th>
+          <th class="${th}">RMB</th><th class="${th}">落地成本</th><th class="${th}">售價</th>
+          <th class="${th}">毛利率</th><th class="${th}">更新</th><th class="${th}">備註</th>
+        </tr></thead><tbody>
+        ${filtered.map((d) => {
+          const href = safeHttpUrl(d.sourceUrl);
+          const link = href
+            ? `<a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" class="text-sky-600 hover:underline">連結</a>`
+            : '—';
+          const margin = d.estMarginPct == null ? '—' : `${escHtml(d.estMarginPct)}%`;
+          const marginCls = d.estMarginPct == null ? '' : (Number(d.estMarginPct) >= 39 ? 'text-green-600' : 'text-red-500');
+          return `<tr class="hover:bg-gray-50 cursor-pointer" data-id="${escHtml(d.id)}" onclick="editDevDraft(this.dataset.id)">
+            <td class="${td} font-medium text-gray-800">${escHtml(d.name)}</td>
+            <td class="${td}">${escHtml(d.brand || '—')}</td>
+            <td class="${td} whitespace-nowrap"><span class="text-xs px-2 py-0.5 rounded bg-blue-100 text-blue-700 whitespace-nowrap">${escHtml(d.status || '')}</span></td>
+            <td class="${td}">${escHtml(d.supplierName || '—')}</td>
+            <td class="${td}" onclick="event.stopPropagation()">${link}</td>
+            <td class="${td}">${d.moq == null ? '—' : escHtml(d.moq)}</td>
+            <td class="${td}">${d.unitCostRmb == null ? '—' : '¥' + escHtml(d.unitCostRmb)}</td>
+            <td class="${td}">${d.landedCostTwd == null ? '—' : 'NT$' + escHtml(d.landedCostTwd)}</td>
+            <td class="${td}">${d.targetPriceTwd == null ? '—' : 'NT$' + escHtml(d.targetPriceTwd)}</td>
+            <td class="${td} ${marginCls}">${margin}</td>
+            <td class="${td} text-xs text-gray-400 whitespace-nowrap">${escHtml((d.updatedAt || '').slice(0, 16).replace('T', ' '))}</td>
+            <td class="${td} text-xs text-gray-500 max-w-xs truncate">${escHtml(d.notes || '')}</td>
+          </tr>`;
+        }).join('')}
+        </tbody></table>`;
+    }
+
+    function emptyDevDraft() {
+      return {
+        id: '', name: '', brand: '', category: '', status: '評估中', supplierName: '', sourceUrl: '',
+        moq: null, leadTime: '', unitCostRmb: null, shippingPerUnitTwd: null, landedCostTwd: null,
+        targetPriceTwd: null, estMarginPct: null, specs: [], notes: '', convertedCode: null,
+      };
+    }
+
+    function newDevDraft() {
+      if (!draftToken()) { alert('請先連線'); return; }
+      devdraftEditing = emptyDevDraft();
+      fillDevDraftForm();
+      showDevDraftEditBox();
+    }
+
+    async function editDevDraft(id) {
+      if (!draftToken() || !id) return;
+      const { ok, data } = await devdraftApi('/api/dev-drafts/' + encodeURIComponent(id));
+      if (!ok) { alert(`載入失敗：${data.error || '未知'}`); return; }
+      devdraftEditing = data.draft;
+      fillDevDraftForm();
+      showDevDraftEditBox();
+    }
+
+    function fillDevDraftForm() {
+      const d = devdraftEditing || emptyDevDraft();
+      document.getElementById('dd_name').value = d.name || '';
+      document.getElementById('dd_brand').value = d.brand || '';
+      document.getElementById('dd_category').value = d.category || '';
+      document.getElementById('dd_status').value = d.status || '評估中';
+      document.getElementById('dd_supplierName').value = d.supplierName || '';
+      document.getElementById('dd_sourceUrl').value = d.sourceUrl || '';
+      document.getElementById('dd_moq').value = d.moq != null ? d.moq : '';
+      document.getElementById('dd_leadTime').value = d.leadTime || '';
+      document.getElementById('dd_unitCostRmb').value = d.unitCostRmb != null ? d.unitCostRmb : '';
+      document.getElementById('dd_shippingPerUnitTwd').value = d.shippingPerUnitTwd != null ? d.shippingPerUnitTwd : '';
+      document.getElementById('dd_targetPriceTwd').value = d.targetPriceTwd != null ? d.targetPriceTwd : '';
+      document.getElementById('dd_notes').value = d.notes || '';
+      document.getElementById('dd_id').textContent = d.id ? ('ID: ' + d.id) : '';
+      document.getElementById('dd_convertedTo').textContent = d.convertedCode ? ('已轉為 ' + d.convertedCode) : '';
+      document.getElementById('devdraftEditTitle').textContent = d.id ? '編輯草稿' : '新增草稿';
+      document.getElementById('dd_convertBtn').classList.toggle('hidden', !d.id);
+      document.getElementById('dd_deleteBtn').classList.toggle('hidden', !d.id);
+      renderDevDraftSpecs();
+      updateDevDraftCostHelper();
+    }
+
+    function renderDevDraftSpecs() {
+      const specs = (devdraftEditing && devdraftEditing.specs) || [];
+      const wrap = document.getElementById('dd_specs');
+      wrap.innerHTML = specs.map((v, i) => `
+        <div class="flex flex-wrap gap-2 items-center bg-gray-50 rounded p-2">
+          <input type="text" value="${escHtml(v.name || '')}" placeholder="規格名稱" class="border rounded px-2 py-1 text-sm w-32" onchange="updateDevDraftSpec(${i}, 'name', this.value)">
+          <input type="number" value="${v.costRmb != null ? escHtml(v.costRmb) : ''}" placeholder="成本 RMB" class="border rounded px-2 py-1 text-sm w-24" onchange="updateDevDraftSpec(${i}, 'costRmb', this.value)">
+          <input type="number" value="${v.moq != null ? escHtml(v.moq) : ''}" placeholder="MOQ" class="border rounded px-2 py-1 text-sm w-20" onchange="updateDevDraftSpec(${i}, 'moq', this.value)">
+          <input type="text" value="${escHtml(v.skuNote || '')}" placeholder="規格備註" class="border rounded px-2 py-1 text-sm flex-1" onchange="updateDevDraftSpec(${i}, 'skuNote', this.value)">
+          <button type="button" onclick="removeDevDraftSpec(${i})" class="text-red-400 hover:text-red-600">&times;</button>
+        </div>`).join('');
+    }
+
+    function addDevDraftSpec() {
+      if (!devdraftEditing) return;
+      devdraftEditing.specs = devdraftEditing.specs || [];
+      devdraftEditing.specs.push({ name: '', costRmb: null, moq: null, skuNote: '' });
+      renderDevDraftSpecs();
+    }
+
+    function updateDevDraftSpec(idx, field, value) {
+      if (!devdraftEditing || !devdraftEditing.specs[idx]) return;
+      devdraftEditing.specs[idx][field] = (field === 'costRmb' || field === 'moq')
+        ? (value === '' ? null : Number(value))
+        : value;
+    }
+
+    function removeDevDraftSpec(idx) {
+      if (!devdraftEditing || !devdraftEditing.specs) return;
+      devdraftEditing.specs.splice(idx, 1);
+      renderDevDraftSpecs();
+    }
+
+    function collectDevDraftData() {
+      const num = (id) => {
+        const v = document.getElementById(id).value;
+        return v === '' ? null : Number(v);
+      };
+      return {
+        name: document.getElementById('dd_name').value.trim(),
+        brand: document.getElementById('dd_brand').value.trim(),
+        category: document.getElementById('dd_category').value.trim(),
+        status: document.getElementById('dd_status').value,
+        supplierName: document.getElementById('dd_supplierName').value.trim(),
+        sourceUrl: document.getElementById('dd_sourceUrl').value.trim(),
+        moq: num('dd_moq'),
+        leadTime: document.getElementById('dd_leadTime').value.trim(),
+        unitCostRmb: num('dd_unitCostRmb'),
+        shippingPerUnitTwd: num('dd_shippingPerUnitTwd'),
+        targetPriceTwd: num('dd_targetPriceTwd'),
+        notes: document.getElementById('dd_notes').value,
+        specs: (devdraftEditing && devdraftEditing.specs) || [],
+        convertedCode: (devdraftEditing && devdraftEditing.convertedCode) || null,
+      };
+    }
+
+    async function saveDevDraft() {
+      if (!draftToken()) { alert('請先連線'); return; }
+      const data = collectDevDraftData();
+      if (!data.name) { alert('請輸入商品名稱'); return; }
+      const id = devdraftEditing && devdraftEditing.id;
+      const actor = draftUser();
+      const res = id
+        ? await devdraftApi('/api/dev-drafts/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ data, updatedBy: actor }) })
+        : await devdraftApi('/api/dev-drafts', { method: 'POST', body: JSON.stringify({ data, createdBy: actor }) });
+      if (!res.ok) { alert(`儲存失敗：${res.data.error || '未知'}`); return; }
+      hideDevDraftEditBox();
+      refreshDevDraftList();
+    }
+
+    async function deleteDevDraft() {
+      if (!devdraftEditing || !devdraftEditing.id) return;
+      if (!confirm('確定要刪除這個草稿嗎？')) return;
+      const { ok, data } = await devdraftApi('/api/dev-drafts/' + encodeURIComponent(devdraftEditing.id), { method: 'DELETE' });
+      if (!ok) { alert(`刪除失敗：${data.error || '未知'}`); return; }
+      hideDevDraftEditBox();
+      refreshDevDraftList();
+    }
+
+    function convertToProduct() {
+      if (!devdraftEditing || !devdraftEditing.id) return;
+      const d = collectDevDraftData();
+      d.id = devdraftEditing.id;
+      if (typeof doClearProductForm === 'function') doClearProductForm();
+      if (typeof setVal === 'function') {
+        setVal('p_name', d.name);
+        setVal('p_vendor', d.supplierName);
+        setVal('p_highlight', [d.brand, d.category].filter(Boolean).join('／'));
+        setVal('p_tags_custom', [d.brand, d.category].filter(Boolean).join(','));
+        setVal('p_description', d.notes || '');
+      }
+      const china = document.querySelector('#p_tags .tag-cb[value="大陸廠商"]');
+      if (china) china.checked = true;
+      const tbody = document.getElementById('variantRows');
+      if (tbody) tbody.innerHTML = '';
+      if (typeof variantRowCount === 'number') variantRowCount = 0;
+      const specs = (d.specs && d.specs.length) ? d.specs : [{ name: '', costRmb: d.unitCostRmb, moq: d.moq, skuNote: '' }];
+      specs.forEach((spec) => {
+        if (typeof addVariantRow !== 'function') return;
+        addVariantRow({
+          style: spec.name || '',
+          size: 'F',
+          wholesale: spec.costRmb != null ? spec.costRmb : d.unitCostRmb,
+          sell: d.targetPriceTwd,
+          vendorCode: [spec.name || d.name, d.sourceUrl].filter(Boolean).join('<br>'),
+        });
+      });
+      sessionStorage.setItem(DEVDRAFT_PENDING_KEY, d.id);
+      hideDevDraftEditBox();
+      if (typeof switchTab === 'function') switchTab('product');
+      alert('已帶入產品建立表單。請自行確認內容、產生編號後再按儲存。\n草稿不會自動取號，也不會自動寫入正式商品庫。');
+    }
+
+    async function markDevDraftConvertedIfPending(code) {
+      const id = sessionStorage.getItem(DEVDRAFT_PENDING_KEY);
+      if (!id || !code || !draftToken()) return;
+      const got = await devdraftApi('/api/dev-drafts/' + encodeURIComponent(id));
+      if (!got.ok || !got.data.draft) return;
+      const draft = got.data.draft;
+      await devdraftApi('/api/dev-drafts/' + encodeURIComponent(id), {
+        method: 'PUT',
+        body: JSON.stringify({
+          data: { ...draft, status: '已轉正式', convertedCode: code },
+          updatedBy: draftUser(),
+        }),
+      });
+      sessionStorage.removeItem(DEVDRAFT_PENDING_KEY);
+    }
+
+    function showDevDraftEditBox() {
+      document.getElementById('devdraftEditBox').classList.remove('hidden');
+    }
+
+    function hideDevDraftEditBox() {
+      document.getElementById('devdraftEditBox').classList.add('hidden');
+      devdraftEditing = null;
+    }
+
+    async function initDevDraftsTab() {
+      const savedUser = localStorage.getItem('productShareUser') || localStorage.getItem('devdraftUser') || '';
+      if (savedUser && document.getElementById('devdraftUser') && !document.getElementById('devdraftUser').value) {
+        document.getElementById('devdraftUser').value = savedUser;
+      }
+      if (!draftToken()) {
+        setDevdraftStatus('未連線');
+        return;
+      }
+      const { ok, data } = await devdraftApi('/api/dev-drafts');
+      if (!ok) {
+        setDevdraftStatus('通行碼無法讀取草稿，請重新連線', 'text-red-500');
+        return;
+      }
+      devdraftList = data.list || [];
+      onDevdraftConnected();
+    }
+
+    document.addEventListener('DOMContentLoaded', () => { initDevDraftsTab(); });
   </script>
 </body>
 </html>

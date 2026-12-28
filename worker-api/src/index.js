@@ -5,6 +5,15 @@ import { ProductIndex } from './product-index.js';
 import { canonicalProductCode, validateProductCode, validateProductData } from './lib/product-code.js';
 import { buildItemLookup, matchStockRow } from './lib/product-match.js';
 import { resolveShortlink, parseVendorCode } from './lib/parse-1688.js';
+import {
+  DEV_DRAFT_PREFIX,
+  DEV_DRAFT_STATUSES,
+  extractDraftPayload,
+  isDevDraftId,
+  newDevDraftId,
+  normalizeDevDraft,
+  validateDevDraftInput,
+} from './lib/dev-draft.js';
 
 export { ProductIndex };
 
@@ -55,12 +64,12 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2026-12-28-sku-match-v8',
-  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads'],
+  version: '2026-12-28-dev-drafts-v1',
+  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts'],
   timestamp: new Date().toISOString(),
 }));
 
-const CACHE_RESERVED_PREFIXES = ['product:', 'quote:', 'perf:', 'sku1688:', 'combo:', 'codeseq:', 'comboseq:', 'google-ads:'];
+const CACHE_RESERVED_PREFIXES = ['product:', 'quote:', 'perf:', 'sku1688:', 'combo:', 'codeseq:', 'comboseq:', 'google-ads:', 'dev_draft:'];
 
 function isReservedCacheKey(key) {
   const k = String(key || '');
@@ -1982,6 +1991,134 @@ app.get('/api/google-ads', async (c) => {
     meta: all.meta || {},
   });
 });
+
+// ── 選品／開發中草稿（Dev Drafts）─────────────────────────────────────────────
+// 與正式商品庫完全分開：不寫 product:*、不呼叫 /api/codes/next。
+// 每筆草稿獨立 KV key `dev_draft:<id>`，清單用 prefix list，避免單一大鍵熱點。
+// 驗證沿用共用商品庫的 validateProductToken（老闆／報價／PM 通行碼）。
+
+async function readDevDraft(env, id) {
+  if (!isDevDraftId(id)) return null;
+  const raw = await env.CACHE.get(DEV_DRAFT_PREFIX + id);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+async function listDevDraftRecords(env) {
+  const drafts = [];
+  let cursor;
+  do {
+    const page = await env.CACHE.list({ prefix: DEV_DRAFT_PREFIX, cursor, limit: 1000 });
+    const names = (page.keys || []).map((k) => k.name || '').filter((name) => {
+      const id = name.slice(DEV_DRAFT_PREFIX.length);
+      return isDevDraftId(id);
+    });
+    const CHUNK = 20;
+    for (let i = 0; i < names.length; i += CHUNK) {
+      const part = await Promise.all(names.slice(i, i + CHUNK).map(async (name) => {
+        const raw = await env.CACHE.get(name);
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch { return null; }
+      }));
+      drafts.push(...part.filter(Boolean));
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  drafts.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return drafts;
+}
+
+app.get('/api/dev-drafts', async (c) => {
+  const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
+  if (!role) return c.json({ error: '未授權' }, 401);
+
+  let list = await listDevDraftRecords(c.env);
+  const statusFilter = (c.req.query('status') || '').trim();
+  if (statusFilter) {
+    if (!DEV_DRAFT_STATUSES.includes(statusFilter)) return c.json({ error: '狀態篩選無效' }, 400);
+    list = list.filter((it) => it.status === statusFilter);
+  }
+  return c.json({ ok: true, role, list, statuses: DEV_DRAFT_STATUSES });
+});
+
+app.get('/api/dev-drafts/:id', async (c) => {
+  const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
+  if (!role) return c.json({ error: '未授權' }, 401);
+
+  const draft = await readDevDraft(c.env, c.req.param('id'));
+  if (!draft) return c.json({ error: '找不到此草稿' }, 404);
+  return c.json({ ok: true, draft });
+});
+
+app.post('/api/dev-drafts', async (c) => {
+  const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
+  if (!role) return c.json({ error: '未授權' }, 401);
+
+  let body;
+  try { body = await c.req.json(); }
+  catch { return c.json({ error: '無法解析 JSON' }, 400); }
+
+  const { data, actor } = extractDraftPayload(body);
+  const err = validateDevDraftInput(data);
+  if (err) return c.json({ error: err }, 400);
+
+  const id = newDevDraftId();
+  const now = new Date().toISOString();
+  const draft = {
+    id,
+    ...normalizeDevDraft(data),
+    createdAt: now,
+    updatedAt: now,
+    createdBy: actor,
+    updatedBy: actor,
+  };
+  await c.env.CACHE.put(DEV_DRAFT_PREFIX + id, JSON.stringify(draft));
+  return c.json({ ok: true, id, createdAt: now, draft });
+});
+
+app.put('/api/dev-drafts/:id', async (c) => {
+  const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
+  if (!role) return c.json({ error: '未授權' }, 401);
+
+  const id = c.req.param('id');
+  const existing = await readDevDraft(c.env, id);
+  if (!existing) return c.json({ error: '找不到此草稿' }, 404);
+
+  let body;
+  try { body = await c.req.json(); }
+  catch { return c.json({ error: '無法解析 JSON' }, 400); }
+
+  const { data, actor } = extractDraftPayload(body);
+  const merged = { ...existing, ...(data || {}) };
+  const err = validateDevDraftInput(merged);
+  if (err) return c.json({ error: err }, 400);
+
+  const now = new Date().toISOString();
+  const draft = {
+    ...existing,
+    ...normalizeDevDraft(data, existing),
+    id,
+    createdAt: existing.createdAt || now,
+    createdBy: existing.createdBy || '',
+    updatedAt: now,
+    updatedBy: actor || existing.updatedBy || '',
+  };
+  await c.env.CACHE.put(DEV_DRAFT_PREFIX + id, JSON.stringify(draft));
+  return c.json({ ok: true, updatedAt: now, draft });
+});
+
+app.delete('/api/dev-drafts/:id', async (c) => {
+  const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
+  if (!role) return c.json({ error: '未授權' }, 401);
+
+  const id = c.req.param('id');
+  const existing = await readDevDraft(c.env, id);
+  if (!existing) return c.json({ error: '找不到此草稿' }, 404);
+
+  await c.env.CACHE.delete(DEV_DRAFT_PREFIX + id);
+  return c.json({ ok: true });
+});
+
 
 // ── Fetch handler：外層 wrapper 確保 CORS 覆蓋所有 response ─────────────────
 export default {

@@ -39,7 +39,8 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health v8', health.data.version === '2026-12-28-sku-match-v8', health.data.version);
+check('health drafts version', health.data.version === '2026-12-28-dev-drafts-v1', health.data.version);
+check('health 含 dev-drafts', Array.isArray(health.data.features) && health.data.features.includes('dev-drafts'), JSON.stringify(health.data.features));
 
 const cacheNoAuth = await req('/api/cache?key=product:list');
 check('B3 GET /api/cache 未授權', cacheNoAuth.status === 401, String(cacheNoAuth.status));
@@ -146,6 +147,58 @@ const delUser = await req('/api/products/SH0S000200', { method: 'DELETE', token:
 check('B8 一般通行碼不能刪商品', delUser.status === 403, String(delUser.status));
 const delAdmin = await req('/api/products/SH0S000200', { method: 'DELETE', token: ADMIN });
 check('B8 管理員可以刪商品', delAdmin.ok, String(delAdmin.status));
+
+const draftNoAuth = await req('/api/dev-drafts');
+check('草稿未授權 401', draftNoAuth.status === 401, String(draftNoAuth.status));
+const draftBad = await req('/api/dev-drafts', { method: 'POST', token: ADMIN, body: { data: { name: '' } } });
+check('草稿缺品名 400', draftBad.status === 400, draftBad.data.error);
+const created = await req('/api/dev-drafts', {
+  method: 'POST', token: ADMIN,
+  body: {
+    createdBy: 'tester',
+    data: {
+      name: '測試摺疊桌', brand: 'Didibox', category: '家具', status: '評估中',
+      supplierName: '義烏廠', sourceUrl: 'https://detail.1688.com/offer/1.html',
+      moq: 2, unitCostRmb: 20, shippingPerUnitTwd: 10, targetPriceTwd: 599,
+      specs: [{ name: '原木色', costRmb: 20, moq: 2, skuNote: '含袋' }],
+      notes: '<img src=x onerror=alert(1)>',
+    },
+  },
+});
+check('建立草稿成功', created.ok && /^draft_/.test(created.data.id || ''), JSON.stringify(created.data));
+const draftId = created.data.id;
+check('草稿落地成本有重算', created.data.draft && created.data.draft.landedCostTwd === 20 * 4.55 + 10, String(created.data.draft && created.data.draft.landedCostTwd));
+
+const draftListed = await req('/api/dev-drafts', { token: USER });
+check('一般通行碼可列草稿', draftListed.ok && (draftListed.data.list || []).some((d) => d.id === draftId), String((draftListed.data.list || []).length));
+const draftListedPm = await req('/api/dev-drafts', { token: PM });
+check('PM 通行碼可列草稿', draftListedPm.ok, String(draftListedPm.status));
+const draftFiltered = await req('/api/dev-drafts?status=' + encodeURIComponent('評估中'), { token: ADMIN });
+check('狀態篩選只回評估中', draftFiltered.ok && (draftFiltered.data.list || []).every((d) => d.status === '評估中') && (draftFiltered.data.list || []).some((d) => d.id === draftId));
+const draftFilteredEmpty = await req('/api/dev-drafts?status=' + encodeURIComponent('淘汰'), { token: ADMIN });
+check('狀態篩選淘汰不含新草稿', draftFilteredEmpty.ok && !(draftFilteredEmpty.data.list || []).some((d) => d.id === draftId));
+
+const draftGot = await req('/api/dev-drafts/' + draftId, { token: ADMIN });
+check('讀取單筆草稿', draftGot.ok && draftGot.data.draft && draftGot.data.draft.name === '測試摺疊桌', JSON.stringify(draftGot.data.draft && draftGot.data.draft.name));
+
+const codesBefore = await req('/api/codes', { token: USER });
+const productsBefore = await req('/api/products', { token: USER });
+const updated = await req('/api/dev-drafts/' + draftId, {
+  method: 'PUT', token: PM,
+  body: { updatedBy: 'Kai', data: { status: '打樣中', notes: '已請廠商打樣' } },
+});
+check('更新草稿成功', updated.ok && updated.data.draft && updated.data.draft.status === '打樣中' && updated.data.draft.name === '測試摺疊桌', JSON.stringify(updated.data.draft && { status: updated.data.draft.status, name: updated.data.draft.name }));
+const codesAfter = await req('/api/codes', { token: USER });
+const productsAfter = await req('/api/products', { token: USER });
+check('草稿寫入不改商品編號流水', JSON.stringify(codesBefore.data.seq || {}) === JSON.stringify(codesAfter.data.seq || {}));
+check('草稿寫入不改正式商品清單筆數', (productsBefore.data.list || []).length === (productsAfter.data.list || []).length);
+
+const draftMissing = await req('/api/dev-drafts/draft_missing_xxx', { token: ADMIN });
+check('讀取不存在草稿 404', draftMissing.status === 404, String(draftMissing.status));
+const draftDeleted = await req('/api/dev-drafts/' + draftId, { method: 'DELETE', token: ADMIN });
+check('刪除草稿成功', draftDeleted.ok, String(draftDeleted.status));
+const draftGone = await req('/api/dev-drafts/' + draftId, { token: ADMIN });
+check('刪除後讀不到草稿', draftGone.status === 404, String(draftGone.status));
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

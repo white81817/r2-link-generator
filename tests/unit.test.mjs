@@ -5,6 +5,15 @@ import { parseVendorCode, extractOfferId, normalizeUrl, resolveShortlink, classi
 import { match1688Sku, stripPurchaseNotes } from '../worker-api/src/lib/match-1688.js';
 import { buildItemLookup, matchStockRow } from '../worker-api/src/lib/product-match.js';
 import { canonicalProductCode, validateProductCode, validateProductData } from '../worker-api/src/lib/product-code.js';
+import {
+  calcEstMarginPct,
+  calcLandedCostTwd,
+  extractDraftPayload,
+  isDevDraftId,
+  newDevDraftId,
+  normalizeDevDraft,
+  validateDevDraftInput,
+} from '../worker-api/src/lib/dev-draft.js';
 
 test('CSV raw:true 不會把 007329-1 轉成日期序號', () => {
   const csv = '商品編號,數量\n007329-1,1\n002393-3,2\n';
@@ -222,6 +231,44 @@ test('單一規格若與品名顏色尺寸矛盾，不可自動採用', () => {
   assert.equal(match1688Sku('免運，有MOQ，印製LOGO', tent, { name: '速開帳篷-墨硯黑-240*240' }), null);
   const bottle = { skus: [{ skuId: 'B1', specText: '蓝色&gt;450ML' }] };
   assert.equal(match1688Sku('', bottle, { style: '藍', name: '軟水壺450ml' }).skuId, 'B1');
+});
+
+test('草稿驗證：品名必填、狀態只能是既定值', () => {
+  assert.equal(validateDevDraftInput({ name: '摺疊桌' }), '');
+  assert.ok(validateDevDraftInput({}));
+  assert.ok(validateDevDraftInput({ name: '   ' }));
+  assert.ok(validateDevDraftInput({ name: '摺疊桌', status: '亂寫' }));
+  assert.equal(validateDevDraftInput({ name: '摺疊桌', status: '打樣中' }), '');
+});
+
+test('草稿正規化會重算落地成本與毛利率，並清掉未知規格欄', () => {
+  const d = normalizeDevDraft({
+    name: ' 露營燈 ',
+    unitCostRmb: 20,
+    shippingPerUnitTwd: 15,
+    targetPriceTwd: 499,
+    specs: [{ name: '黑', costRmb: 20, moq: 2, skuNote: '含袋', extra: 'drop-me' }, { name: '' }],
+    status: '評估中',
+  });
+  assert.equal(d.name, '露營燈');
+  assert.equal(d.landedCostTwd, calcLandedCostTwd(20, 15));
+  assert.equal(d.estMarginPct, calcEstMarginPct(499, d.landedCostTwd));
+  assert.equal(d.specs.length, 1);
+  assert.equal(d.specs[0].name, '黑');
+  assert.equal(d.specs[0].extra, undefined);
+});
+
+test('草稿 ID 格式與 payload 解析', () => {
+  const id = newDevDraftId();
+  assert.equal(isDevDraftId(id), true);
+  assert.equal(isDevDraftId('product:SH0S000100'), false);
+  assert.equal(isDevDraftId('draft_'), false);
+  const wrapped = extractDraftPayload({ data: { name: 'A' }, createdBy: 'Adam' });
+  assert.equal(wrapped.data.name, 'A');
+  assert.equal(wrapped.actor, 'Adam');
+  const flat = extractDraftPayload({ name: 'B', createdBy: '開發產品工具' });
+  assert.equal(flat.data.name, 'B');
+  assert.equal(flat.actor, '開發產品工具');
 });
 
 test('classifyUrl 認得 myppt / pse / qr.1688', () => {
