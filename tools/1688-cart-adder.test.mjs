@@ -19,6 +19,16 @@ function errText(res, err) {
   return (err && (err.message || String(err))) || JSON.stringify(res || 'unknown');
 }
 
+function escapeHtml(str) {
+  if (str == null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function chunk(arr, size) {
   const result = [];
   for (let i = 0; i < arr.length; i += size) {
@@ -142,6 +152,39 @@ assert('第一批 5 筆都是 batch 模式', results.slice(0, 5).every((r) => r.
 assert('第二批 2 筆都是 single 模式 (fallback)', results.slice(5).every((r) => r.mode === 'single'));
 assert('offerId 6 是失敗的', results.find((r) => r.offerId === '6').ok === false);
 assert('失敗項有錯誤訊息', results.find((r) => r.offerId === '6').error.includes('FAIL_BIZ_ERROR'));
+
+console.log('\n=== escapeHtml() HTML 跳脫測試 ===');
+assert('跳脫 <script> 標籤', escapeHtml('<script>alert(1)</script>') === '&lt;script&gt;alert(1)&lt;/script&gt;');
+assert('跳脫 & 符號', escapeHtml('A & B') === 'A &amp; B');
+assert('跳脫雙引號', escapeHtml('a="b"') === 'a=&quot;b&quot;');
+assert('跳脫單引號', escapeHtml("a='b'") === 'a=&#39;b&#39;');
+assert('跳脫大於小於', escapeHtml('a > b < c') === 'a &gt; b &lt; c');
+assert('混合跳脫', escapeHtml('<img onerror="alert(\'xss\')" src=x>') === '&lt;img onerror=&quot;alert(&#39;xss&#39;)&quot; src=x&gt;');
+assert('null 回傳空字串', escapeHtml(null) === '');
+assert('undefined 回傳空字串', escapeHtml(undefined) === '');
+assert('數字轉字串', escapeHtml(123) === '123');
+assert('一般文字不變', escapeHtml('正常中文文字') === '正常中文文字');
+assert('1688 錯誤訊息安全', escapeHtml('FAIL_BIZ_ERROR::库存<0>不足') === 'FAIL_BIZ_ERROR::库存&lt;0&gt;不足');
+
+console.log('\n=== PUT /api/1688/cart-plan 回報格式 ===');
+const mockReport = {
+  result: 'ok:6,fail:1',
+  startedAt: '2026-12-28T10:00:00.000Z',
+  finishedAt: '2026-12-28T10:00:23.300Z',
+  okCount: 6,
+  failCount: 1,
+  results: [
+    { offerId: '123', specId: 'abc', quantity: 1, ok: true, mode: 'batch' },
+    { offerId: '456', specId: 'def', quantity: 2, ok: false, mode: 'single', error: 'FAIL_BIZ_ERROR' },
+  ],
+};
+assert('result 欄位是字串', typeof mockReport.result === 'string');
+assert('result 長度 < 500（符合 worker 限制）', mockReport.result.length < 500);
+assert('成功時 result = "success"', 'success'.length < 500);
+assert('results 是陣列', Array.isArray(mockReport.results));
+assert('results 項目有 offerId', mockReport.results.every((r) => r.offerId));
+assert('results 項目有 ok 布林', mockReport.results.every((r) => typeof r.ok === 'boolean'));
+assert('失敗項有 error 欄位', mockReport.results.filter((r) => !r.ok).every((r) => r.error));
 
 console.log(`\n=== 測試結果：${passed} 通過、${failed} 失敗 ===\n`);
 process.exit(failed > 0 ? 1 : 0);

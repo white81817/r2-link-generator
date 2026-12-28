@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         didibox → 1688 批次加入進貨車（分批+自動隔離失敗）
 // @namespace    didibox
-// @version      2.0
+// @version      2.1
 // @description  分批呼叫 1688 addCargo，單批失敗自動逐筆重試隔離，不中斷整張採購單。下單與付款仍為人工。
 // @match        https://detail.1688.com/offer/*
 // @grant        GM_xmlhttpRequest
@@ -35,6 +35,16 @@
   const SINGLE_DELAY_MS = 400;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   const req = (method, path, body) => new Promise((resolve, reject) => {
     const token = GM_getValue('quoteToken', '');
@@ -241,8 +251,11 @@
         html += `<div style="margin-top:10px;padding-top:8px;border-top:1px solid #ddd">
           <div style="font-weight:600;color:#dc2626;margin-bottom:4px">失敗明細：</div>`;
         for (const f of failedItems) {
+          const safeOfferId = escapeHtml(f.offerId);
+          const safeLabel = f.label ? ` (${escapeHtml(f.label)})` : '';
+          const safeError = escapeHtml(f.error || '未知錯誤');
           html += `<div style="font-size:12px;color:#666;margin-bottom:2px">
-            offer ${f.offerId}${f.label ? ` (${f.label})` : ''}: ${f.error || '未知錯誤'}</div>`;
+            offer ${safeOfferId}${safeLabel}: ${safeError}</div>`;
         }
         html += '</div>';
       }
