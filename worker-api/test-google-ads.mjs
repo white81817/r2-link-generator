@@ -11,7 +11,7 @@
  *   4. GET /api/google-ads — 非老闆被擋
  */
 
-const API_BASE = process.env.API_BASE || 'https://didibox-api.wuage-tw.workers.dev';
+const API_BASE = process.env.API_BASE || 'https://api.didibox.cc';
 const GOOGLE_ADS_TOKEN = process.env.GOOGLE_ADS_INGEST_TOKEN;
 const OWNER_TOKEN = process.env.QUOTE_ADMIN_PASSWORD;
 

@@ -16,7 +16,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 var CONFIG = {
   TOKEN: '請換成你的通行碼',  // ← 在 Cloudflare 設定的 GOOGLE_ADS_INGEST_TOKEN
-  API_URL: 'https://didibox-api.wuage-tw.workers.dev/api/google-ads',
+  API_URL: 'https://api.didibox.cc/api/google-ads',
   DAYS_BACK: 30,  // 抓過去幾天的資料（會覆寫同日期資料，所以重跑是安全的）
   DEBUG: false,   // 設成 true 會印出更多 log（排查問題用）
 };

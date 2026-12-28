@@ -6,16 +6,19 @@
 
 ### 步驟一：設定 Cloudflare Secret
 
-請在 Cloudflare Workers 設定一組新的 Secret：
+請在 Cloudflare Workers 設定一組新的 **加密 Secret**：
 
 1. 登入 [Cloudflare Dashboard](https://dash.cloudflare.com/)
 2. 進入 Workers & Pages → `didibox-api`
 3. 點選 Settings → Variables and Secrets
-4. 在 **Secrets** 區塊新增：
+4. 在 **Secrets** 區塊（不是 Variables）點選「Add」，類型選 **Secret**（加密）：
+   - **Type**: 選擇 **Secret**（加密，不是 Text）
    - **Variable name**: `GOOGLE_ADS_INGEST_TOKEN`
    - **Value**: 自己設定一組難猜的通行碼（例如用密碼產生器產生 32 位字串）
 5. 按 Deploy 部署
 
+> ⚠️ **必須選 Secret（加密）類型**，不要選 Text（純文字）。純文字變數會在下次部署時被清除。
+> 
 > ⚠️ 這組通行碼只用於 Google Ads 腳本上傳資料，跟老闆通行碼（QUOTE_ADMIN_PASSWORD）是分開的。
 
 ### 步驟二：在 Google Ads 建立腳本
@@ -26,11 +29,12 @@
 4. 點選「+」建立新腳本
 5. 給腳本一個名稱（例如「didibox 績效同步」）
 6. 把 `push-to-didibox.js` 的內容全部貼進去
-7. **重要**：把第 17 行的 `'請換成你的通行碼'` 換成你在 Cloudflare 設定的 `GOOGLE_ADS_INGEST_TOKEN`
+7. **重要**：找到 `CONFIG` 區塊裡的 `TOKEN` 那一行，把 `'請換成你的通行碼'` 換成你在步驟一設定的 `GOOGLE_ADS_INGEST_TOKEN`
 
 ```javascript
 var CONFIG = {
   TOKEN: '你的通行碼',  // ← 改這裡
+  API_URL: 'https://api.didibox.cc/api/google-ads',
   ...
 };
 ```
@@ -87,7 +91,7 @@ Cloudflare 擋住了請求。這份腳本已經有加 User-Agent，如果還是�
 ```javascript
 var CONFIG = {
   TOKEN: '你的通行碼',
-  API_URL: 'https://didibox-api.wuage-tw.workers.dev/api/google-ads',
+  API_URL: 'https://api.didibox.cc/api/google-ads',
   DAYS_BACK: 30,  // 改成 7 只抓一週、改成 60 抓兩個月
   DEBUG: false,   // 改成 true 會印出更多 log
 };
