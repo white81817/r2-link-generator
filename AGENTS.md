@@ -27,9 +27,9 @@
 
 前端分頁（`TAB_IDS`）：
 
-`link` 連結產生器、`label` 標籤產生器、`product` 產品建立、`combo` 複合商品、`stock` 刷庫存、`order` 訂單編號整理、`quote` 報價單、`perf` 績效儀表板、`po1688` 1688 採購。
+`link` 連結產生器、`label` 標籤產生器、`product` 產品建立、`combo` 複合商品、`stock` 刷庫存、`order` 訂單編號整理、`quote` 報價單、`perf` 績效儀表板、`po1688` 1688 採購、`dev-drafts` 選品／開發中。
 
-`CLAUDE.md` 仍寫「六個分頁、主要開發集中在產品建立」，那是舊描述。現況是九個分頁；商品主檔已改走共用商品庫，本機只留編輯草稿 `productDraft_v1`。標籤分頁另有自己的 `localStorage.productDatabase`，與共用商品庫不是同一份資料。
+`CLAUDE.md` 仍寫「六個分頁、主要開發集中在產品建立」，那是舊描述。現況是十個分頁；商品主檔已改走共用商品庫，本機只留編輯草稿 `productDraft_v1`。標籤分頁另有自己的 `localStorage.productDatabase`，與共用商品庫不是同一份資料。選品草稿存在伺服器 `dev_draft:<id>`，與正式商品庫分開。
 
 ### 與 `CLAUDE.md` 的關係
 
@@ -72,7 +72,7 @@
 
 | 端點 | 驗證 |
 |---|---|
-| `GET /api/1688/skus`、`GET /api/1688/offer`、商品庫 CRUD | `validateProductToken`（PM 通行碼可用） |
+| `GET /api/1688/skus`、`GET /api/1688/offer`、商品庫 CRUD、`/api/dev-drafts*` | `validateProductToken`（PM 通行碼可用） |
 | `POST/DELETE /api/1688/skus`、`GET/POST/PUT /api/1688/cart-plan` | `validateQuoteToken`（PM 通行碼**不能**寫 SKU 庫、也不能送採購計畫） |
 | 報價單 | `validateQuoteToken` |
 | `POST /api/performance`、`POST /api/performance/snapshot` | 僅老闆 |
@@ -182,8 +182,38 @@ CORS 白名單含 `https://didibox.cc`、`https://detail.1688.com`、`https://ww
 | `codeseq:all` | 商品編號流水號 |
 | `perf:data` | 月報 `months`、每日快照 `snapshots` |
 | `ads:<month>` | `/api/ads` 快取 |
+| `dev_draft:<id>` | 選品／開發中草稿 |
 
 `GET/POST /api/cache` 是早期除錯用的 KV 直通口，**原始碼沒有做通行碼驗證**。後續若修安全問題，先與 Adam 確認，且不可在未授權情況下寫入正式 KV。
+
+### 3.7 選品／開發中草稿 API
+
+給「開發產品工具」與 Adam 記錄尚未轉正式的選品。**不會**呼叫 `POST /api/codes/next`，也**不會**寫入 `product:*`。
+
+皆需 `X-Quote-Token`（`validateProductToken`：老闆／報價／PM 通行碼）。前端分頁 `?tab=dev-drafts`。
+
+| 方法 | 路徑 | 說明 |
+|---|---|---|
+| GET | `/api/dev-drafts` | 列出全部草稿，依 `updatedAt` 新到舊。可加 `?status=` 篩選 |
+| POST | `/api/dev-drafts` | 建立草稿。body 可用 `{ data, createdBy }` 或直接送草稿欄位。伺服器產生 `draft_<timestamp>_<rand>` |
+| GET | `/api/dev-drafts/:id` | 讀取單筆 |
+| PUT | `/api/dev-drafts/:id` | 合併更新，並刷新 `updatedAt`。落地成本與毛利率由伺服器重算 |
+| DELETE | `/api/dev-drafts/:id` | 刪除草稿 |
+
+草稿欄位：
+
+```text
+id, name（必填）, brand, category,
+status: 評估中 | 打樣中 | 待核准 | 已轉正式 | 暫緩 | 淘汰（預設 評估中）,
+supplierName, sourceUrl, moq, leadTime,
+unitCostRmb, shippingPerUnitTwd, landedCostTwd, targetPriceTwd, estMarginPct,
+specs: [{ name, costRmb, moq, skuNote }],
+notes, convertedCode, createdBy, createdAt, updatedAt, updatedBy
+```
+
+落地成本：`unitCostRmb * 4.55 + shippingPerUnitTwd`。毛利率沿用產品建立的官網／momo 公式（廣告 25%）。
+
+前端「轉正式商品」只把草稿帶入產品建立表單，不自動取號、不自動儲存。Adam 自行確認並儲存成功後，才把該草稿標成 `已轉正式` 並寫入 `convertedCode`。
 
 ### 3.6 每日 USALE 同步（整合點）
 
