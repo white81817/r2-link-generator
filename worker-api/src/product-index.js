@@ -1,11 +1,16 @@
 // 共用商品庫的清單／品項索引／發號，全部經過這個 Durable Object 序列化，
 // 避免 KV 讀改寫在併發時互相覆蓋。
+// DO storage 是權威來源；KV 只是鏡像。每次異動立刻寫 DO，KV 用 alarm 合併寫入，
+// 避免同一個 key 在 1 秒內被寫第二次。
 
 const LIST_KEY = 'product:list';
 const ITEMS_KEY = 'product:items';
 const SEQ_KEY = 'codeseq:all';
+const DIRTY_KEY = 'kvDirty';
+const LAST_KV_KEY = 'kvLastWrite';
 const CODE_RE = /^(SH|CF)([01]S)(\d{4})/;
 const CHUNK = 80_000;
+const KV_FLUSH_MS = 1000;
 
 async function storagePutJson(storage, key, value) {
   const s = JSON.stringify(value);
@@ -23,6 +28,10 @@ async function storageGetJson(storage, key, fallback) {
   try { return JSON.parse(s); } catch { return fallback; }
 }
 
+function emptyDirty() {
+  return { list: false, items: false, seq: false };
+}
+
 export class ProductIndex {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -30,6 +39,7 @@ export class ProductIndex {
     this.list = [];
     this.items = {};
     this.seq = {};
+    this.dirty = emptyDirty();
     this.ready = ctx.blockConcurrencyWhile(() => this.load());
   }
 
@@ -39,6 +49,8 @@ export class ProductIndex {
       this.list = storedList;
       this.items = await storageGetJson(this.ctx.storage, 'items', {});
       this.seq = await storageGetJson(this.ctx.storage, 'seq', {});
+      this.dirty = (await this.ctx.storage.get(DIRTY_KEY)) || emptyDirty();
+      if (this.hasDirty()) await this.scheduleKvFlush();
       return;
     }
     const [listRaw, itemsRaw, seqRaw] = await Promise.all([
@@ -49,18 +61,79 @@ export class ProductIndex {
     this.list = listRaw ? JSON.parse(listRaw) : [];
     this.items = itemsRaw ? JSON.parse(itemsRaw) : {};
     this.seq = seqRaw ? JSON.parse(seqRaw) : {};
-    await this.persist();
+    // 剛從 KV 載入，鏡像已是同一份；只把權威狀態寫進 DO，避免啟動當下再寫一次 KV。
+    await this.persistDo({ list: true, items: true, seq: true });
+    this.dirty = emptyDirty();
+    await this.ctx.storage.put(DIRTY_KEY, this.dirty);
   }
 
-  async persist() {
-    await Promise.all([
-      storagePutJson(this.ctx.storage, 'list', this.list),
-      storagePutJson(this.ctx.storage, 'items', this.items),
-      storagePutJson(this.ctx.storage, 'seq', this.seq),
-      this.env.CACHE.put(LIST_KEY, JSON.stringify(this.list)),
-      this.env.CACHE.put(ITEMS_KEY, JSON.stringify(this.items)),
-      this.env.CACHE.put(SEQ_KEY, JSON.stringify(this.seq)),
-    ]);
+  hasDirty() {
+    return !!(this.dirty && (this.dirty.list || this.dirty.items || this.dirty.seq));
+  }
+
+  async persistDo(keys) {
+    const jobs = [];
+    if (keys.list) jobs.push(storagePutJson(this.ctx.storage, 'list', this.list));
+    if (keys.items) jobs.push(storagePutJson(this.ctx.storage, 'items', this.items));
+    if (keys.seq) jobs.push(storagePutJson(this.ctx.storage, 'seq', this.seq));
+    if (jobs.length) await Promise.all(jobs);
+  }
+
+  async commit(keys) {
+    await this.persistDo(keys);
+    this.dirty = {
+      list: !!(this.dirty.list || keys.list),
+      items: !!(this.dirty.items || keys.items),
+      seq: !!(this.dirty.seq || keys.seq),
+    };
+    await this.ctx.storage.put(DIRTY_KEY, this.dirty);
+    await this.scheduleKvFlush();
+  }
+
+  async scheduleKvFlush() {
+    const current = await this.ctx.storage.getAlarm();
+    if (current == null) await this.ctx.storage.setAlarm(Date.now() + KV_FLUSH_MS);
+  }
+
+  async flushKv() {
+    if (!this.hasDirty()) return;
+    const last = Number(await this.ctx.storage.get(LAST_KV_KEY) || 0);
+    const wait = KV_FLUSH_MS - (Date.now() - last);
+    if (last && wait > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + wait);
+      return;
+    }
+    const snapshot = {
+      list: this.dirty.list ? JSON.stringify(this.list) : null,
+      items: this.dirty.items ? JSON.stringify(this.items) : null,
+      seq: this.dirty.seq ? JSON.stringify(this.seq) : null,
+    };
+    const writes = [];
+    if (snapshot.list != null) writes.push(this.env.CACHE.put(LIST_KEY, snapshot.list));
+    if (snapshot.items != null) writes.push(this.env.CACHE.put(ITEMS_KEY, snapshot.items));
+    if (snapshot.seq != null) writes.push(this.env.CACHE.put(SEQ_KEY, snapshot.seq));
+    try {
+      await Promise.all(writes);
+    } catch {
+      await this.ctx.storage.setAlarm(Date.now() + KV_FLUSH_MS);
+      return;
+    }
+    await this.ctx.storage.put(LAST_KV_KEY, Date.now());
+    // 寫入期間若又有新異動，對應 dirty 會再被標上；只清掉這次已送出且內容沒變的鍵。
+    if (snapshot.list != null && JSON.stringify(this.list) === snapshot.list) this.dirty.list = false;
+    if (snapshot.items != null && JSON.stringify(this.items) === snapshot.items) this.dirty.items = false;
+    if (snapshot.seq != null && JSON.stringify(this.seq) === snapshot.seq) this.dirty.seq = false;
+    await this.ctx.storage.put(DIRTY_KEY, this.dirty);
+    if (this.hasDirty()) await this.ctx.storage.setAlarm(Date.now() + KV_FLUSH_MS);
+  }
+
+  async alarm() {
+    try {
+      await this.ready;
+      await this.flushKv();
+    } catch {
+      await this.ctx.storage.setAlarm(Date.now() + KV_FLUSH_MS);
+    }
   }
 
   mergeItems(code, entries) {
@@ -92,7 +165,7 @@ export class ProductIndex {
       const { code, summary, entries } = body;
       this.upsertSummary(summary);
       this.mergeItems(code, entries);
-      await this.persist();
+      await this.commit({ list: true, items: true });
       return Response.json({ ok: true });
     }
 
@@ -101,7 +174,7 @@ export class ProductIndex {
         this.upsertSummary(rec.summary);
         this.mergeItems(rec.code, rec.entries);
       }
-      await this.persist();
+      await this.commit({ list: true, items: true });
       return Response.json({ ok: true });
     }
 
@@ -111,14 +184,14 @@ export class ProductIndex {
       for (const k of Object.keys(this.items)) {
         if (this.items[k] && this.items[k].code === code) delete this.items[k];
       }
-      await this.persist();
+      await this.commit({ list: true, items: true });
       return Response.json({ ok: true });
     }
 
     if (path === '/rebuild') {
       this.list = Array.isArray(body.list) ? body.list : [];
       this.items = body.items && typeof body.items === 'object' ? body.items : {};
-      await this.persist();
+      await this.commit({ list: true, items: true });
       return Response.json({ ok: true, count: this.list.length, items: Object.keys(this.items).length });
     }
 
@@ -133,7 +206,7 @@ export class ProductIndex {
       for (const rec of body.records || []) {
         this.mergeItems(rec.code, rec.entries);
       }
-      await this.persist();
+      await this.commit({ list: true, items: true });
       return Response.json({ ok: true });
     }
 
@@ -148,7 +221,7 @@ export class ProductIndex {
         const n = parseInt(m[3], 10);
         if (!(prefix in this.seq) || n > this.seq[prefix]) this.seq[prefix] = n;
       }
-      await this.persist();
+      await this.commit({ seq: true });
       return Response.json({ ok: true, seq: this.seq, matched, unmatchedCount: (body.codes || []).length - matched, unmatched });
     }
 
@@ -174,7 +247,7 @@ export class ProductIndex {
         codes.push(prefix + String(n).padStart(4, '0') + '00');
       }
       this.seq[prefix] = n;
-      await this.persist();
+      await this.commit({ seq: true });
       return Response.json({ ok: true, codes, prefix, next: n });
     }
 

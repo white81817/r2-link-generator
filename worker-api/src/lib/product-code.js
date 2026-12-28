@@ -19,6 +19,28 @@ export function validateProductCode(code) {
   return '';
 }
 
+function isComboRow(row) {
+  return !!(row && typeof row === 'object' && row.kind === 'combo');
+}
+
+function comboIdOf(row) {
+  return String((row && row.combo && (row.combo.comboId || row.combo.id)) || (row && row.comboId) || '').trim();
+}
+
+function isValidComboRow(row, { requireKind = true } = {}) {
+  if (!row || typeof row !== 'object') return false;
+  if (requireKind && !isComboRow(row)) return false;
+  if (!requireKind && row.kind && row.kind !== 'combo') return false;
+  const style = String(row.style || '').trim();
+  const size = String(row.size || '').trim();
+  return !!(style && size) || !!comboIdOf(row);
+}
+
+function isValidSpecRow(row) {
+  if (!row || typeof row !== 'object' || isComboRow(row)) return false;
+  return true;
+}
+
 export function validateProductData(urlCode, data, { requireContent = true } = {}) {
   const codeErr = validateProductCode(urlCode);
   if (codeErr) return codeErr;
@@ -30,6 +52,11 @@ export function validateProductData(urlCode, data, { requireContent = true } = {
   }
   if (!requireContent) return '';
   if (!String(data.name || '').trim()) return '缺少商品名稱';
-  if (!Array.isArray(data.variants) || !data.variants.length) return '至少需要一筆規格';
+  const variants = Array.isArray(data.variants) ? data.variants : [];
+  const comboRows = Array.isArray(data.comboRows) ? data.comboRows : [];
+  const hasSpec = variants.some(isValidSpecRow);
+  const hasCombo = variants.some((row) => isValidComboRow(row))
+    || comboRows.some((row) => isValidComboRow(row, { requireKind: false }));
+  if (!hasSpec && !hasCombo) return '至少需要一筆規格';
   return '';
 }

@@ -206,46 +206,53 @@ export async function resolveShortlink(inputUrl, opts = {}) {
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    let res;
     try {
-      res = await fetchImpl(current, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: ctrl.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Accept: 'text/html,application/xhtml+xml',
-        },
-      });
-    } catch (e) {
-      clearTimeout(timer);
-      const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)));
-      return { ok: false, url: inputUrl, finalUrl: current, offerId: '', hops, error: aborted ? '短網址展開逾時' : String(e.message || e), kind: 'error' };
-    }
-    clearTimeout(timer);
-
-    const loc = res.headers.get('location');
-    if (loc && res.status >= 300 && res.status < 400) {
-      current = normalizeUrl(new URL(loc, current).toString());
-      const offerId = extractOfferId(current);
-      if (offerId) {
-        return { ok: true, url: inputUrl, finalUrl: current, offerId, hops, kind: '1688' };
+      let res;
+      try {
+        res = await fetchImpl(current, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: ctrl.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml',
+          },
+        });
+      } catch (e) {
+        const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)));
+        return { ok: false, url: inputUrl, finalUrl: current, offerId: '', hops, error: aborted ? '短網址展開逾時' : String(e.message || e), kind: 'error' };
       }
-      continue;
-    }
 
-    const finalUrl = normalizeUrl(res.url || current);
-    let offerId = extractOfferId(finalUrl);
-    let body = '';
-    if (!offerId) {
-      try { body = await res.text(); } catch { body = ''; }
-      offerId = extractOfferId(body) || offerIdFromHtml(body);
+      const loc = res.headers.get('location');
+      if (loc && res.status >= 300 && res.status < 400) {
+        current = normalizeUrl(new URL(loc, current).toString());
+        const offerId = extractOfferId(current);
+        if (offerId) {
+          return { ok: true, url: inputUrl, finalUrl: current, offerId, hops, kind: '1688' };
+        }
+        continue;
+      }
+
+      const finalUrl = normalizeUrl(res.url || current);
+      let offerId = extractOfferId(finalUrl);
+      let body = '';
+      if (!offerId) {
+        try { body = await res.text(); }
+        catch (e) {
+          const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)));
+          if (aborted) return { ok: false, url: inputUrl, finalUrl, offerId: '', hops, error: '短網址展開逾時', kind: 'error' };
+          body = '';
+        }
+        offerId = extractOfferId(body) || offerIdFromHtml(body);
+      }
+      const kind = classifyUrl(finalUrl).kind;
+      if (offerId) return { ok: true, url: inputUrl, finalUrl, offerId, hops, kind: '1688' };
+      if (kind === 'taobao') return { ok: false, url: inputUrl, finalUrl, offerId: '', hops, kind: 'taobao', error: '短網址轉到淘寶／天貓' };
+      if (/shopee\./i.test(finalUrl)) return { ok: false, url: inputUrl, finalUrl, offerId: '', hops, kind: 'shopee', error: '短網址轉到蝦皮' };
+      return { ok: false, url: inputUrl, finalUrl, offerId: '', hops, kind: kind || 'unresolved', error: '展開後找不到 1688 offer' };
+    } finally {
+      clearTimeout(timer);
     }
-    const kind = classifyUrl(finalUrl).kind;
-    if (offerId) return { ok: true, url: inputUrl, finalUrl, offerId, hops, kind: '1688' };
-    if (kind === 'taobao') return { ok: false, url: inputUrl, finalUrl, offerId: '', hops, kind: 'taobao', error: '短網址轉到淘寶／天貓' };
-    if (/shopee\./i.test(finalUrl)) return { ok: false, url: inputUrl, finalUrl, offerId: '', hops, kind: 'shopee', error: '短網址轉到蝦皮' };
-    return { ok: false, url: inputUrl, finalUrl, offerId: '', hops, kind: kind || 'unresolved', error: '展開後找不到 1688 offer' };
   }
 
   return { ok: false, url: inputUrl, finalUrl: current, offerId: '', hops, error: '轉址次數過多', kind: 'too-many-redirects' };

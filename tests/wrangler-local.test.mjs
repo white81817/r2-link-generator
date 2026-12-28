@@ -39,7 +39,7 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health v7', health.data.version === '2026-12-24-sku-match-v7', health.data.version);
+check('health v8', health.data.version === '2026-12-28-sku-match-v8', health.data.version);
 
 const cacheNoAuth = await req('/api/cache?key=product:list');
 check('B3 GET /api/cache 未授權', cacheNoAuth.status === 401, String(cacheNoAuth.status));
@@ -66,12 +66,34 @@ const noName = await req('/api/products/CF0S000100', {
   method: 'PUT', token: USER, body: { data: { code: 'CF0S000100' } },
 });
 check('B6 缺品名規格被拒', noName.status === 400, noName.data.error);
+const emptySpecs = await req('/api/products/CF0S000100', {
+  method: 'PUT', token: USER, body: { data: { code: 'CF0S000100', name: '沒規格', variants: [] } },
+});
+check('沒有規格也沒有複合列被拒', emptySpecs.status === 400, emptySpecs.data.error);
+const comboOnly = await req('/api/products/CF0S000188', {
+  method: 'PUT', token: USER,
+  body: {
+    data: {
+      code: 'CF0S000188', name: '只有複合規格', variants: [],
+      comboRows: [{ kind: 'combo', style: '組合', size: 'F', combo: { comboId: 'BD0S000001' } }],
+    },
+    updatedBy: 'tester',
+  },
+});
+check('只有複合規格可以存', comboOnly.ok, JSON.stringify(comboOnly.data));
+const comboGot = await req('/api/products/CF0S000188', { token: USER });
+check('複合列不會寫進商品 variants', comboGot.ok && Array.isArray(comboGot.data.data.variants) && comboGot.data.data.variants.length === 0 && !comboGot.data.data.comboRows, JSON.stringify(comboGot.data.data && comboGot.data.data.variants));
 
 const codes = await Promise.all(Array.from({ length: 8 }, () =>
   req('/api/codes/next', { method: 'POST', token: USER, body: { warehouse: 'CF', size: '0S' } })));
 const issued = codes.map((c) => c.data.codes && c.data.codes[0]).filter(Boolean);
 check('B2 併發取號全部成功', codes.every((c) => c.ok), issued.join(','));
 check('B2 併發取號不重複', new Set(issued).size === issued.length, issued.join(','));
+const rapidCode = issued[0];
+const rapidSave = rapidCode
+  ? await req('/api/products/' + rapidCode, { method: 'PUT', token: USER, body: product(rapidCode, '取號後立刻存', 'RAPID1') })
+  : { ok: false, status: 0, data: {} };
+check('取號後立刻存商品不會因 KV 限速失敗', rapidSave.ok, String(rapidSave.status) + ' ' + (rapidSave.data.error || ''));
 
 const stamp = String(Date.now()).slice(-4);
 const concurrentCodes = Array.from({ length: 10 }, (_, i) => `CF0S8${stamp}${i}00`);

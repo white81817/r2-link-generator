@@ -4975,7 +4975,9 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       if (!code || !shareToken) return false;
       // 複合規格的資料在複合商品分頁，這裡只是引用，不要跟著商品存一份
       const form = collectFormData();
+      const comboRows = (form.variants || []).filter(v => v.kind === 'combo');
       form.variants = (form.variants || []).filter(v => v.kind !== 'combo');
+      form.comboRows = comboRows;
       const payload = {
         data: form,
         baseUpdatedAt: loadedBaseUpdatedAt || '',

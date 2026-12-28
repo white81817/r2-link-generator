@@ -70,6 +70,26 @@ test('短網址展開只跟隨允許的轉址，逾時會失敗', async () => {
   assert.match(slow.error, /逾時/);
 });
 
+test('短網址展開在讀 body 卡住時仍會逾時', { timeout: 2000 }, async () => {
+  const started = Date.now();
+  const stalled = await resolveShortlink('https://lihi2.com/stall-body', {
+    timeoutMs: 40,
+    fetchImpl: async (_url, opt) => ({
+      status: 200,
+      url: 'https://lihi2.com/stall-body',
+      headers: { get: () => null },
+      text: () => new Promise((_, reject) => {
+        const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        if (opt.signal.aborted) fail();
+        else opt.signal.addEventListener('abort', fail);
+      }),
+    }),
+  });
+  assert.equal(stalled.ok, false);
+  assert.match(stalled.error, /逾時/);
+  assert.ok(Date.now() - started < 1500);
+});
+
 test('庫存比對：有條碼先對條碼，空白才退回商品編號', () => {
   const lookup = buildItemLookup({
     BC1: { barcode: 'BC1', code: 'SH0S000100', idx: 1 },
@@ -93,6 +113,18 @@ test('商品編號驗證：擋空白、斜線、內容不一致；標準編號�
   assert.equal(validateProductData('CF0S000100', { code: 'CF0S000100', name: '測試', variants: [{}] }), '');
   assert.ok(validateProductData('CF0S000100', { code: 'CF0S999900', name: '測試', variants: [{}] }));
   assert.ok(validateProductData('CF0S000100', { code: 'CF0S000100' }));
+  assert.equal(validateProductData('CF0S000100', {
+    code: 'CF0S000100', name: '只有複合', variants: [],
+    comboRows: [{ kind: 'combo', style: '組合', size: 'F', combo: { comboId: 'BD0S000001' } }],
+  }), '');
+  assert.equal(validateProductData('CF0S000100', {
+    code: 'CF0S000100', name: '只有複合',
+    variants: [{ kind: 'combo', style: '組合', size: 'F' }],
+  }), '');
+  assert.ok(validateProductData('CF0S000100', { code: 'CF0S000100', name: '空白', variants: [] }));
+  assert.ok(validateProductData('CF0S000100', {
+    code: 'CF0S000100', name: '空白複合', variants: [], comboRows: [{ kind: 'combo' }],
+  }));
 });
 
 const mousePadOffer = {

@@ -55,7 +55,7 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2026-12-24-sku-match-v7',
+  version: '2026-12-28-sku-match-v8',
   features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads'],
   timestamp: new Date().toISOString(),
 }));
@@ -812,6 +812,10 @@ app.put('/api/products/:code', async (c) => {
   const dataErr = validateProductData(code, body.data);
   if (dataErr) return c.json({ error: dataErr }, 400);
   body.data.code = code;
+  if (Array.isArray(body.data.variants)) {
+    body.data.variants = body.data.variants.filter((v) => !(v && v.kind === 'combo'));
+  }
+  delete body.data.comboRows;
 
   const existingRaw = await c.env.CACHE.get(`product:${code}`);
   const existing = existingRaw ? JSON.parse(existingRaw) : null;
