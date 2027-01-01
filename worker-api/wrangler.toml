@@ -24,3 +24,7 @@ binding = "ORDERS_DB"
 database_name = "didibox-orders"
 database_id = "9f7daad4-0867-4432-99bb-72acbcaa470d"
 migrations_dir = "migrations"
+
+# 酷澎訂單同步。UTC 每小時第 20 分。金鑰未齊時 scheduled handler 會直接略過。
+[triggers]
+crons = ["20 * * * *"]

@@ -5,6 +5,7 @@ const PII_KEYS = new Set([
   'buyerAccount', 'buyer_account', 'recipient', 'recipientName', 'recipient_name',
   'receiver', 'receiverName', 'phone', 'mobile', 'email', 'address', 'fullAddress',
   'shippingAddress', 'zipcode', 'zipCode',
+  'customerName', 'customerNo', 'receiverAddress', 'changedAddress', 'ivr',
 ]);
 
 export const ALLOWED_PLATFORMS = new Set([

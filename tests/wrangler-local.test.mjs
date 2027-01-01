@@ -40,7 +40,7 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health drafts version', health.data.version === '2027-01-01-allocation-v2', health.data.version);
+check('health drafts version', health.data.version === '2027-01-02-orders-alloc-v1', health.data.version);
 check('health 含 dev-drafts', Array.isArray(health.data.features) && health.data.features.includes('dev-drafts'), JSON.stringify(health.data.features));
 check('health 含 platform-orders', Array.isArray(health.data.features) && health.data.features.includes('platform-orders'), JSON.stringify(health.data.features));
 check('health 含 allocation', Array.isArray(health.data.features) && health.data.features.includes('allocation'), JSON.stringify(health.data.features));
@@ -288,6 +288,22 @@ const coupangOrders = await req('/api/coupang/orders?createdAtFrom=2027-01-01%2B
 check('未設金鑰時酷澎訂單查詢停用', coupangOrders.status === 503, String(coupangOrders.status));
 const coupangReviewer = await req('/api/coupang/orders?createdAtFrom=2027-01-01%2B08:00&createdAtTo=2027-01-02%2B08:00', { token: REVIEWER });
 check('審核帳號不能查酷澎 API', coupangReviewer.status === 401, String(coupangReviewer.status));
+const coupangSync = await req('/api/coupang/sync', { method: 'POST', token: ADMIN, body: {} });
+check('未設金鑰時酷澎同步停用', coupangSync.status === 503 && coupangSync.data.enabled === false, JSON.stringify(coupangSync.data));
+const coupangSyncReviewer = await req('/api/coupang/sync', { method: 'POST', token: REVIEWER, body: {} });
+check('審核帳號不能同步酷澎', coupangSyncReviewer.status === 401, String(coupangSyncReviewer.status));
+const momoStatus = await req('/api/momo/status', { token: ADMIN });
+check('momo 狀態維持停用', momoStatus.ok && momoStatus.data.enabled === false && momoStatus.data.specReady === false, JSON.stringify(momoStatus.data));
+const moplusStatus = await req('/api/moplus/status', { token: ADMIN });
+check('未設 token 時 mo+ 狀態維持停用', moplusStatus.ok && moplusStatus.data.enabled === false && moplusStatus.data.specReady === true, JSON.stringify(moplusStatus.data));
+const momoReviewer = await req('/api/momo/status', { token: REVIEWER });
+check('審核帳號不能看 momo 狀態', momoReviewer.status === 401, String(momoReviewer.status));
+const moplusSync = await req('/api/moplus/sync', { method: 'POST', token: ADMIN, body: {} });
+check('未設店家時 mo+ 同步停用', moplusSync.status === 503 && moplusSync.data.enabled === false, JSON.stringify(moplusSync.data));
+const moplusSyncReviewer = await req('/api/moplus/sync', { method: 'POST', token: REVIEWER, body: {} });
+check('審核帳號不能同步 mo+', moplusSyncReviewer.status === 401, String(moplusSyncReviewer.status));
+const moplusHook = await req('/api/moplus/notifications/1', { method: 'POST', body: { order: 'x' } });
+check('未設 token 時 mo+ 通知停用', moplusHook.status === 503, String(moplusHook.status));
 
 const upsertAgain = await req('/api/platform-orders/import', {
   method: 'POST', token: ADMIN,

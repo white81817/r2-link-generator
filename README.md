@@ -1,4 +1,10 @@
-# R2 公開連結產生器
+# didibox 工具箱
+
+內部電商工具。前端是 `index.html`，API 是 `worker-api/`。
+
+平台訂單連線器、密鑰名稱與啟用步驟見 [docs/platform-connectors.md](docs/platform-connectors.md)。
+
+## R2 公開連結產生器
 
 一個簡單的工具，用於將本地檔案路徑轉換為 R2 公開連結。
 
