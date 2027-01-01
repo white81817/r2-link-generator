@@ -5,6 +5,7 @@ import {
   RESULT_SHORTAGE,
   RESULT_UNMATCHED,
   allocateOrders,
+  comboSellableSets,
   defaultSettings,
   orderNeedsShipping,
 } from '../worker-api/src/lib/allocation.js';
@@ -228,6 +229,93 @@ test('已預留的可出貨訂單重跑時不會被更早的新單搶走', () =>
   });
   assert.equal(rerun.orders.find((r) => r.platformOrderNo === 'EARLY').result, RESULT_SHORTAGE);
   assert.equal(rerun.orders.some((r) => r.platformOrderNo === 'KEEP'), false);
+});
+
+test('組合品可賣組數取成員庫存的最小值', () => {
+  const items = stockItems({
+    M1: { stock: 5, code: 'AA' },
+    M2: { stock: 3, code: 'BB' },
+  });
+  const result = comboSellableSets({
+    id: 'BD0S000001',
+    members: [{ barcode: 'M1', qty: 2 }, { barcode: 'M2', qty: 1 }],
+  }, items, defaultSettings());
+  assert.equal(result.ok, true);
+  assert.equal(result.sets, 2);
+});
+
+test('組合訂單預留成員單品，單品訂單不能重複使用同一件庫存', () => {
+  const items = stockItems({
+    M1: { stock: 5, code: 'AA' },
+    M2: { stock: 3, code: 'BB' },
+  });
+  const comboLine = {
+    barcode: 'BD0S000001',
+    qty: 1,
+    matchStatus: 'matched',
+    matchedBarcode: 'BD0S000001',
+    matchedCode: 'BD0S000001',
+    matchedStyle: '組合',
+    matchedSize: 'F',
+    name: '組合',
+  };
+  const result = allocateOrders({
+    settings: defaultSettings(),
+    stockItems: items,
+    combos: [{ id: 'BD0S000001', members: [{ barcode: 'M1', qty: 2 }, { barcode: 'M2', qty: 1 }] }],
+    orders: [
+      order({ id: 1, platform: 'shopee', no: 'COMBO', time: '2027-01-01T09:00:00+08:00', items: [comboLine] }),
+      order({ id: 2, platform: 'shopee', no: 'SINGLE', time: '2027-01-01T10:00:00+08:00', items: [matched('M1', 4)] }),
+    ],
+    itemsByOrderId: {
+      1: [comboLine],
+      2: [matched('M1', 4)],
+    },
+  });
+  assert.equal(result.orders.find((r) => r.platformOrderNo === 'COMBO').result, RESULT_SHIPPABLE);
+  assert.equal(result.orders.find((r) => r.platformOrderNo === 'SINGLE').result, RESULT_SHORTAGE);
+  const reserved = Object.fromEntries(result.reserved.map((row) => [row.skuKey, row.reservedQty]));
+  assert.equal(reserved.M1, 2);
+  assert.equal(reserved.M2, 1);
+});
+
+test('組合品找不到成員定義時標成待比對', () => {
+  const comboLine = {
+    barcode: 'BD0S000099',
+    qty: 1,
+    matchStatus: 'matched',
+    matchedBarcode: 'BD0S000099',
+    matchedCode: 'BD0S000099',
+    name: '缺定義組合',
+  };
+  const result = allocateOrders({
+    settings: defaultSettings(),
+    stockItems: stockItems({ M1: { stock: 5 } }),
+    combos: [],
+    orders: [order({ id: 1, platform: 'shopee', no: 'NODEF', time: '2027-01-01T09:00:00+08:00', items: [comboLine] })],
+    itemsByOrderId: { 1: [comboLine] },
+  });
+  assert.equal(result.orders[0].result, RESULT_UNMATCHED);
+  assert.match(result.orders[0].skipReason, /成員定義/);
+});
+
+test('組合成員有條碼但對不到時不改用商品編號', () => {
+  const comboLine = {
+    barcode: 'BD0S000001',
+    qty: 1,
+    matchStatus: 'matched',
+    matchedBarcode: 'BD0S000001',
+    matchedCode: 'BD0S000001',
+    name: '組合',
+  };
+  const result = allocateOrders({
+    settings: defaultSettings(),
+    stockItems: stockItems({ M1: { stock: 5, code: 'AA' } }),
+    combos: [{ id: 'BD0S000001', members: [{ barcode: 'MISSING', code: 'AA', qty: 1 }] }],
+    orders: [order({ id: 1, platform: 'shopee', no: 'BADMEM', time: '2027-01-01T09:00:00+08:00', items: [comboLine] })],
+    itemsByOrderId: { 1: [comboLine] },
+  });
+  assert.equal(result.orders[0].result, RESULT_UNMATCHED);
 });
 
 test('同一批輸入重跑結果相同', () => {

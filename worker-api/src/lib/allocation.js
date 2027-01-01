@@ -1,6 +1,9 @@
 // 訂單配貨：只做內部規劃，不改平台狀態、不呼叫平台 API。
 // 庫存來源：共用商品庫品項索引 product:items 的 usaleStock
 // （每日 USALE／ERP 同步 POST /api/products/sync-stock 寫入）。
+// 組合商品的可賣組數與預留都改扣成員單品，不使用組合品自己的庫存。
+
+import { buildItemLookup, matchStockRow } from './product-match.js';
 
 export const STOCK_SOURCE = {
   id: 'product-items-usaleStock',
@@ -126,7 +129,7 @@ export function platformLifecycle(order) {
     return 'cancelled';
   }
   if (
-    /已出貨|已完成|已送達|配送中|運送中/.test(text)
+    /已出貨|已完成|已送達|配送中|配送結束|運送中|出貨確認|通知退貨|退貨/.test(text)
     || /(^|[\s])完成([\s]|$)/.test(text)
     || hasToken(text, 'completed')
     || hasToken(text, 'delivered')
@@ -242,30 +245,107 @@ function lineMatched(item) {
   return str(item && (item.matchStatus || item.match_status)) === 'matched';
 }
 
-function aggregateDemand(items, catalog) {
-  const demand = new Map();
-  for (const item of items || []) {
-    const skuKey = skuKeyFromMatched(item);
-    const qty = Math.max(0, intQty(item.qty));
-    if (!skuKey || qty <= 0) continue;
-    const rec = lookupStock(catalog, skuKey);
-    const key = rec ? rec.skuKey : skuKey;
-    const prev = demand.get(key) || {
-      skuKey: key,
-      barcode: (rec && rec.barcode) || str(item.matchedBarcode),
-      code: (rec && rec.code) || str(item.matchedCode),
-      name: (rec && rec.name) || str(item.name),
-      style: (rec && rec.style) || str(item.matchedStyle),
-      size: (rec && rec.size) || str(item.matchedSize),
-      qty: 0,
-    };
-    prev.qty += qty;
-    demand.set(key, prev);
+const COMBO_CODE_RE = /^BD[01]S\d{6}$/;
+
+export function buildComboIndex(combos) {
+  const byId = new Map();
+  for (const combo of combos || []) {
+    const id = str(combo && (combo.id || combo.code)).toUpperCase();
+    if (!id) continue;
+    byId.set(id, combo);
   }
-  return demand;
+  return byId;
 }
 
-export function allocateOrders({ orders, itemsByOrderId, stockItems, settings, lockedOrders }) {
+function comboIdOfMatched(item) {
+  const barcode = str(item && (item.matchedBarcode || item.matched_barcode)).toUpperCase();
+  const code = str(item && (item.matchedCode || item.matched_code)).toUpperCase();
+  if (COMBO_CODE_RE.test(barcode)) return barcode;
+  if (COMBO_CODE_RE.test(code)) return code;
+  return '';
+}
+
+function resolveComboMember(member, lookup) {
+  return matchStockRow({
+    barcode: member && member.barcode,
+    code: member && member.code,
+  }, lookup);
+}
+
+export function comboSellableSets(combo, stockItems, settings) {
+  const catalog = buildStockCatalog(stockItems);
+  const lookup = buildItemLookup(stockItems || {});
+  const normalized = normalizeSettings(settings);
+  const members = Array.isArray(combo && combo.members) ? combo.members : [];
+  if (!members.length) return { ok: false, sets: 0, reason: '組合品找不到成員定義' };
+  let sets = Infinity;
+  for (const member of members) {
+    const matched = resolveComboMember(member, lookup);
+    if (!matched.ok) return { ok: false, sets: 0, reason: '組合品找不到成員定義' };
+    const need = Math.max(1, intQty(member.qty) || 1);
+    const rec = lookupStock(catalog, str(matched.entry && matched.entry.barcode).toUpperCase())
+      || lookupStock(catalog, `${str(matched.entry && matched.entry.code).toUpperCase()}#${str(matched.entry && matched.entry.style)}#${str(matched.entry && matched.entry.size)}`);
+    const stock = rec ? rec.stock : stockQtyFromItem(matched.entry);
+    sets = Math.min(sets, Math.floor(stock / need));
+  }
+  return { ok: true, sets: Number.isFinite(sets) ? Math.max(0, sets) : 0, safety: normalized };
+}
+
+function addDemand(demand, catalog, skuKey, qty, fallback) {
+  if (!skuKey || qty <= 0) return;
+  const rec = lookupStock(catalog, skuKey);
+  const key = rec ? rec.skuKey : skuKey;
+  const prev = demand.get(key) || {
+    skuKey: key,
+    barcode: (rec && rec.barcode) || str(fallback && fallback.barcode),
+    code: (rec && rec.code) || str(fallback && fallback.code),
+    name: (rec && rec.name) || str(fallback && fallback.name),
+    style: (rec && rec.style) || str(fallback && fallback.style),
+    size: (rec && rec.size) || str(fallback && fallback.size),
+    qty: 0,
+  };
+  prev.qty += qty;
+  demand.set(key, prev);
+}
+
+function aggregateDemand(items, catalog, stockItems, comboIndex) {
+  const demand = new Map();
+  const lookup = buildItemLookup(stockItems || {});
+  for (const item of items || []) {
+    const qty = Math.max(0, intQty(item.qty));
+    if (qty <= 0) continue;
+    const comboId = comboIdOfMatched(item);
+    if (comboId) {
+      const combo = comboIndex.get(comboId);
+      const members = combo && Array.isArray(combo.members) ? combo.members : [];
+      if (!combo || !members.length) {
+        return { ok: false, reason: '組合品找不到成員定義', demand };
+      }
+      for (const member of members) {
+        const matched = resolveComboMember(member, lookup);
+        if (!matched.ok) return { ok: false, reason: '組合品找不到成員定義', demand };
+        const entry = matched.entry || {};
+        const memberKey = str(entry.barcode).toUpperCase()
+          || `${str(entry.code).toUpperCase()}#${str(entry.style)}#${str(entry.size)}`;
+        const need = Math.max(1, intQty(member.qty) || 1);
+        addDemand(demand, catalog, memberKey, qty * need, entry);
+      }
+      continue;
+    }
+    const skuKey = skuKeyFromMatched(item);
+    if (!skuKey) continue;
+    addDemand(demand, catalog, skuKey, qty, {
+      barcode: item.matchedBarcode,
+      code: item.matchedCode,
+      name: item.name,
+      style: item.matchedStyle,
+      size: item.matchedSize,
+    });
+  }
+  return { ok: true, demand };
+}
+
+export function allocateOrders({ orders, itemsByOrderId, stockItems, settings, lockedOrders, combos }) {
   const normalized = normalizeSettings(settings);
   const catalog = buildStockCatalog(stockItems);
   const available = new Map();
@@ -326,6 +406,7 @@ export function allocateOrders({ orders, itemsByOrderId, stockItems, settings, l
     }
   }
 
+  const comboIndex = buildComboIndex(combos);
   const considered = (orders || []).filter((order) => orderNeedsShipping(order) && !lockedIds.has(order.id));
   considered.sort((a, b) => compareOrdersForAllocation(a, b, normalized));
 
@@ -365,7 +446,19 @@ export function allocateOrders({ orders, itemsByOrderId, stockItems, settings, l
       continue;
     }
 
-    const demand = aggregateDemand(items, catalog);
+    const expanded = aggregateDemand(items, catalog, stockItems, comboIndex);
+    if (!expanded.ok) {
+      results.push({
+        ...base,
+        result: RESULT_UNMATCHED,
+        sequence: null,
+        skipReason: expanded.reason || '組合品找不到成員定義',
+        shortages: [],
+        lines: items,
+      });
+      continue;
+    }
+    const demand = expanded.demand;
     const shortages = [];
     for (const row of demand.values()) {
       const have = available.has(row.skuKey) ? available.get(row.skuKey) : 0;

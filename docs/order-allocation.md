@@ -6,7 +6,9 @@
 
 ## 庫存來源
 
-配貨使用共用商品庫品項索引 `product:items` 的 **`usaleStock`**。每日同步 `POST /api/products/sync-stock` 寫入。尚未同步的品項視為 0。
+配貨使用共用商品庫品項索引 `product:items` 的 **`usaleStock`**。每日同步 `POST /api/products/sync-stock` 寫入。尚未同步的品項視為 0。這次不分倉。
+
+組合商品不看組合品自己的庫存。可賣組數 = 各成員 `floor(usaleStock / 每組需要數量)` 的最小值。配貨時組合訂單預留成員單品，單品訂單與組合訂單共用同一批成員庫存。找不到組合定義或成員對不到時，整張標 **待比對**。成員比對仍是有條碼先對條碼，條碼對不到不改用商品編號。
 
 安全庫存在 D1 `allocation_settings`。有單品設定時以單品為準，否則用全部商品的數字。
 
@@ -37,4 +39,10 @@
 
 ## D1
 
-新表見 `0002_order_allocation.sql` 與 `0003_order_processing.sql`。合併後請手動 `migrations apply`。程式第一次使用時也會建立資料表。
+合併後依序手動套用：
+
+1. `0001_platform_orders.sql`（正式庫已套用）
+2. `0002_order_allocation.sql`
+3. `0003_order_processing.sql`
+
+組合品沒有新增 D1 資料表。程式第一次使用時也會建立配貨與處理狀態資料表。

@@ -129,6 +129,23 @@ async function loadOrdersWithItems(db) {
   return { orders, itemsByOrderId };
 }
 
+async function loadCombos(env) {
+  const listRaw = await env.CACHE.get('combo:list');
+  const list = listRaw ? JSON.parse(listRaw) : [];
+  const combos = [];
+  for (const row of list) {
+    const id = row && row.id;
+    if (!id) continue;
+    const raw = await env.CACHE.get(`combo:${id}`);
+    if (!raw) {
+      combos.push({ id, members: [] });
+      continue;
+    }
+    try { combos.push(JSON.parse(raw)); } catch { combos.push({ id, members: [] }); }
+  }
+  return combos;
+}
+
 function newRunId() {
   return `alloc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -139,9 +156,10 @@ export async function runAllocation(env, db, { actor } = {}) {
   await syncProcessingFromPlatform(db, who);
   const settings = await loadAllocationSettings(db);
   const stockItems = await loadProductItems(env);
+  const combos = await loadCombos(env);
   const { orders, itemsByOrderId } = await loadOrdersWithItems(db);
   const lockedOrders = await loadLockedOrders(db);
-  const computed = allocateOrders({ orders, itemsByOrderId, stockItems, settings, lockedOrders });
+  const computed = allocateOrders({ orders, itemsByOrderId, stockItems, settings, lockedOrders, combos });
   await applyAllocationResults(db, computed.orders, who);
   const runId = newRunId();
   const ranAt = new Date().toISOString();
