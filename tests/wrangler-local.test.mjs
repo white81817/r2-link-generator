@@ -40,9 +40,10 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health drafts version', health.data.version === '2027-01-01-shopee-prep-v1', health.data.version);
+check('health drafts version', health.data.version === '2027-01-01-allocation-v1', health.data.version);
 check('health 含 dev-drafts', Array.isArray(health.data.features) && health.data.features.includes('dev-drafts'), JSON.stringify(health.data.features));
 check('health 含 platform-orders', Array.isArray(health.data.features) && health.data.features.includes('platform-orders'), JSON.stringify(health.data.features));
+check('health 含 allocation', Array.isArray(health.data.features) && health.data.features.includes('allocation'), JSON.stringify(health.data.features));
 
 const cacheNoAuth = await req('/api/cache?key=product:list');
 check('B3 GET /api/cache 未授權', cacheNoAuth.status === 401, String(cacheNoAuth.status));
@@ -305,6 +306,55 @@ check('同一平台訂單號會更新', upsertAgain.ok && upsertAgain.data.upser
 const afterUpdate = await req('/api/platform-orders/detail?platform=shopee&orderNo=SPTEST001', { token: ADMIN });
 check('更新後狀態已改', afterUpdate.data.order && afterUpdate.data.order.status === '取消中', JSON.stringify(afterUpdate.data.order));
 check('更新後明細被取代', (afterUpdate.data.items || []).length === 1, String((afterUpdate.data.items || []).length));
+
+const allocNoAuth = await req('/api/allocation/latest');
+check('配貨結果未授權 401', allocNoAuth.status === 401, String(allocNoAuth.status));
+const allocReviewerRead = await req('/api/allocation/latest', { token: REVIEWER });
+check('審核帳號可讀配貨結果', allocReviewerRead.ok, String(allocReviewerRead.status));
+const allocReviewerRun = await req('/api/allocation/run', { method: 'POST', token: REVIEWER, body: {} });
+check('審核帳號不能重跑配貨', allocReviewerRun.status === 401, String(allocReviewerRun.status));
+const allocUserRun = await req('/api/allocation/run', { method: 'POST', token: USER, body: {} });
+check('一般通行碼不能重跑配貨', allocUserRun.status === 401, String(allocUserRun.status));
+const allocUserSettings = await req('/api/allocation/settings', {
+  method: 'PUT', token: USER, body: { globalSafetyStock: 1 },
+});
+check('一般通行碼不能改配貨設定', allocUserSettings.status === 401, String(allocUserSettings.status));
+
+await req('/api/products/sync-stock', {
+  method: 'POST', token: USER,
+  body: { items: [{ barcode: 'POBC1', stock: 1 }], updatedBy: 'tester' },
+});
+await req('/api/platform-orders/import', {
+  method: 'POST', token: ADMIN,
+  body: {
+    platform: 'shopee',
+    orders: [
+      {
+        shopName: 'SHANER', platformOrderNo: 'ALLOC-OLD', status: '待出貨',
+        orderTime: '2027-01-01T09:00:00+08:00',
+        items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+      },
+      {
+        shopName: 'SHANER', platformOrderNo: 'ALLOC-NEW', status: '新訂單',
+        orderTime: '2027-01-01T11:00:00+08:00',
+        items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+      },
+      {
+        shopName: 'SHANER', platformOrderNo: 'ALLOC-CANCEL', status: '取消中',
+        orderTime: '2027-01-01T08:00:00+08:00',
+        items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+      },
+    ],
+  },
+});
+const allocRun = await req('/api/allocation/run', { method: 'POST', token: ADMIN, body: { actor: 'tester' } });
+check('老闆可重跑配貨', allocRun.ok && allocRun.data.runId, JSON.stringify({ status: allocRun.status, runId: allocRun.data.runId, summary: allocRun.data.summary }));
+const latestAlloc = await req('/api/allocation/latest', { token: REVIEWER });
+const allocOrders = (latestAlloc.data && latestAlloc.data.orders) || [];
+check('較早的待出貨單可出貨', allocOrders.some((o) => o.platformOrderNo === 'ALLOC-OLD' && o.result === '可出貨'), JSON.stringify(allocOrders.map((o) => [o.platformOrderNo, o.result])));
+check('庫存不足的後單標缺貨', allocOrders.some((o) => o.platformOrderNo === 'ALLOC-NEW' && o.result === '缺貨'), JSON.stringify(allocOrders.map((o) => [o.platformOrderNo, o.result])));
+check('取消中訂單不進入配貨結果', !allocOrders.some((o) => o.platformOrderNo === 'ALLOC-CANCEL'), JSON.stringify(allocOrders.map((o) => o.platformOrderNo)));
+check('配貨使用 USALE 可用庫存', latestAlloc.data.stockSource && latestAlloc.data.stockSource.id === 'product-items-usaleStock', JSON.stringify(latestAlloc.data.stockSource));
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

@@ -29,6 +29,10 @@ check('首頁有系統介紹與隱私政策連結', /系統介紹/.test(footer) 
 await page.evaluate(() => switchTab('porders'));
 const porderVisible = await page.locator('#tab-porders').isVisible();
 check('平台訂單分頁可開啟', porderVisible);
+await page.evaluate(() => switchTab('alloc'));
+const allocVisible = await page.locator('#tab-alloc').isVisible();
+const allocTitle = await page.locator('#tab-alloc h1').innerText();
+check('配貨出貨分頁可開啟', allocVisible && /配貨出貨/.test(allocTitle), allocTitle);
 await page.evaluate(() => switchTab('product'));
 
 const parsed = await page.evaluate(() => parseVendorCode('規格\nhttps://detial.1688.com/offer/933370072634.html'));

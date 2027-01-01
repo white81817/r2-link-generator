@@ -33,6 +33,14 @@ import {
   itemRowToJson,
 } from './lib/platform-orders.js';
 import { coupangConfigStatus, listCoupangOrders } from './lib/coupang.js';
+import {
+  loadAllocationSettings,
+  loadLatestAllocation,
+  pickingCsv,
+  runAllocation,
+  saveAllocationSettings,
+} from './lib/allocation-store.js';
+import { filterAllocationView, STOCK_SOURCE } from './lib/allocation.js';
 
 export { ProductIndex };
 
@@ -84,8 +92,8 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2027-01-01-shopee-prep-v1',
-  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang'],
+  version: '2027-01-01-allocation-v1',
+  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang', 'allocation'],
   timestamp: new Date().toISOString(),
 }));
 
@@ -2294,6 +2302,72 @@ app.get('/api/platform-orders/detail', async (c) => {
     ok: true,
     order: orderRowToJson(order),
     items: (items.results || []).map(itemRowToJson),
+  });
+});
+
+// ── 訂單配貨（內部規劃，不改平台狀態）────────────────────────────────────────
+app.get('/api/allocation/settings', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  const settings = await loadAllocationSettings(db);
+  return c.json({ ok: true, settings, stockSource: STOCK_SOURCE });
+});
+
+app.put('/api/allocation/settings', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  let body;
+  try { body = await c.req.json(); }
+  catch { return c.json({ error: '無法解析 JSON' }, 400); }
+  const settings = await saveAllocationSettings(db, body || {}, body && (body.updatedBy || body.actor));
+  return c.json({ ok: true, settings, stockSource: STOCK_SOURCE });
+});
+
+app.get('/api/allocation/latest', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  const latest = await loadLatestAllocation(db);
+  return c.json(filterAllocationView(latest, {
+    platform: c.req.query('platform'),
+    shop: c.req.query('shop'),
+  }));
+});
+
+app.post('/api/allocation/run', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  let body = {};
+  try { body = await c.req.json(); } catch { body = {}; }
+  const result = await runAllocation(c.env, db, { actor: (body && (body.actor || body.updatedBy)) || 'owner' });
+  return c.json(result);
+});
+
+app.get('/api/allocation/picking.csv', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  const latest = await loadLatestAllocation(db);
+  const csv = pickingCsv(latest.picking || []);
+  return new Response(csv, {
+    status: 200,
+    headers: {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="picking-list.csv"',
+    },
   });
 });
 

@@ -320,6 +320,7 @@
     <button class="tab-btn" onclick="switchTab('po1688')">🛒 1688 採購</button>
     <button class="tab-btn" onclick="switchTab('dev-drafts')">🔬 選品／開發中</button>
     <button class="tab-btn" onclick="switchTab('porders')">📦 平台訂單</button>
+    <button class="tab-btn" onclick="switchTab('alloc')">🚚 配貨出貨</button>
   </div>
 
   <!-- ========== 連結產生器 ========== -->
@@ -572,8 +573,8 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
 
   <!-- =================== 分頁切換腳本 =================== -->
   <script>
-    const TAB_IDS = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688', 'dev-drafts', 'porders'];
-    const REVIEWER_TABS = ['porders', 'product', 'stock'];
+    const TAB_IDS = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688', 'dev-drafts', 'porders', 'alloc'];
+    const REVIEWER_TABS = ['porders', 'product', 'stock', 'alloc'];
     function isReviewerMode() {
       return document.body.classList.contains('reviewer-mode');
     }
@@ -593,6 +594,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       if (tab === 'perf'  && typeof initPerfTab  === 'function') initPerfTab();
       if (tab === 'dev-drafts' && typeof initDevDraftsTab === 'function') initDevDraftsTab();
       if (tab === 'porders' && typeof initPlatformOrdersTab === 'function') initPlatformOrdersTab();
+      if (tab === 'alloc' && typeof initAllocTab === 'function') initAllocTab();
       if (tab === 'stock' && typeof renderReviewerStock === 'function') renderReviewerStock();
     }
 
@@ -9538,6 +9540,317 @@ ${co.bank?`<div class="bank">
     }
 
     document.addEventListener('DOMContentLoaded', () => { initDevDraftsTab(); });
+  </script>
+
+  <!-- =================== 配貨出貨 Tab =================== -->
+  <div id="tab-alloc" style="display:none" class="bg-gray-50 min-h-screen">
+    <div class="max-w-7xl mx-auto px-4 py-8">
+      <div class="flex items-center justify-between gap-3 mb-4">
+        <h1 class="text-2xl font-bold text-gray-800">🚚 配貨出貨</h1>
+        <span id="allocStatus" class="text-sm text-gray-500">尚未載入</span>
+      </div>
+      <p class="text-sm text-gray-600 mb-4">這裡只做內部配貨規劃，不會改平台訂單狀態，也不會自動出貨。庫存取自共用商品庫的 USALE 可用庫存。</p>
+      <div class="bg-white rounded-lg shadow-md p-4 mb-4">
+        <div class="flex flex-wrap items-end gap-2 mb-3">
+          <div>
+            <label class="block text-xs text-gray-500 mb-0.5">通行碼</label>
+            <input id="allocPassword" type="password" class="border rounded px-2 py-1 text-sm w-40" placeholder="內部或審核通行碼">
+          </div>
+          <button onclick="allocLogin()" class="bg-sky-600 text-white px-4 py-1.5 rounded text-sm hover:bg-sky-700">連線</button>
+          <button onclick="loadAllocLatest()" class="bg-gray-100 hover:bg-gray-200 px-3 py-1.5 rounded text-sm">重新整理</button>
+          <button onclick="runAlloc()" class="reviewer-hide bg-emerald-600 text-white px-4 py-1.5 rounded text-sm hover:bg-emerald-700">重跑配貨</button>
+          <button onclick="downloadAllocPicking()" class="bg-teal-600 text-white px-4 py-1.5 rounded text-sm hover:bg-teal-700">匯出揀貨單 CSV</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <select id="allocPlatform" class="border rounded px-2 py-1 text-sm" onchange="renderAlloc()">
+            <option value="">全部平台</option>
+            <option value="shopee">蝦皮</option>
+            <option value="coupang">酷澎</option>
+            <option value="momo">momo</option>
+            <option value="moplus">mo+</option>
+            <option value="1shop">官網</option>
+            <option value="mamilove">媽咪愛</option>
+          </select>
+          <input id="allocShop" class="border rounded px-2 py-1 text-sm" placeholder="店名或店號" oninput="renderAlloc()">
+        </div>
+      </div>
+      <div id="allocSummary" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
+      <div id="allocStockNote" class="text-xs text-gray-500 mb-4"></div>
+      <div class="reviewer-hide bg-white rounded-lg shadow-md p-4 mb-4">
+        <h2 class="text-lg font-semibold text-gray-700 mb-2">配貨設定</h2>
+        <p class="text-sm text-gray-500 mb-3">數字越小越優先。同一個數字代表並列，並列時再依下單時間由早到晚。</p>
+        <div id="allocPriorityRows" class="space-y-2 mb-3"></div>
+        <div class="mb-3">
+          <label class="block text-xs text-gray-500 mb-0.5">全部商品安全庫存</label>
+          <input id="allocGlobalSafety" type="number" min="0" class="border rounded px-2 py-1 text-sm w-28" value="0">
+        </div>
+        <div class="mb-3">
+          <label class="block text-xs text-gray-500 mb-0.5">單一品項安全庫存（一行一筆：條碼,數量）</label>
+          <textarea id="allocSkuSafety" class="border rounded px-2 py-1 text-sm w-full h-20" placeholder="4710000000001,2"></textarea>
+        </div>
+        <button onclick="saveAllocSettings()" class="bg-sky-600 text-white px-4 py-1.5 rounded text-sm hover:bg-sky-700">儲存設定</button>
+      </div>
+      <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <h2 class="text-lg font-semibold text-gray-700 px-4 pt-4">可出貨（依出貨順序）</h2>
+        <table class="w-full text-sm mt-2">
+          <thead><tr class="bg-gray-100 text-gray-600">
+            <th class="text-right px-3 py-2">順序</th>
+            <th class="text-left px-3 py-2">平台</th>
+            <th class="text-left px-3 py-2">店</th>
+            <th class="text-left px-3 py-2">訂單號</th>
+            <th class="text-left px-3 py-2">下單時間</th>
+            <th class="text-left px-3 py-2">狀態</th>
+          </tr></thead>
+          <tbody id="allocShipRows"></tbody>
+        </table>
+      </div>
+      <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <h2 class="text-lg font-semibold text-gray-700 px-4 pt-4">缺貨</h2>
+        <div id="allocShortRows" class="p-4 text-sm"></div>
+      </div>
+      <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <h2 class="text-lg font-semibold text-gray-700 px-4 pt-4">待比對</h2>
+        <div id="allocUnmatchRows" class="p-4 text-sm"></div>
+      </div>
+      <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <h2 class="text-lg font-semibold text-gray-700 px-4 pt-4">揀貨單（可出貨訂單合計）</h2>
+        <table class="w-full text-sm mt-2">
+          <thead><tr class="bg-gray-100 text-gray-600">
+            <th class="text-left px-3 py-2">條碼</th>
+            <th class="text-left px-3 py-2">商品編號</th>
+            <th class="text-left px-3 py-2">品名</th>
+            <th class="text-left px-3 py-2">規格</th>
+            <th class="text-right px-3 py-2">數量</th>
+          </tr></thead>
+          <tbody id="allocPickRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <script>
+    let allocLatest = null;
+    let allocSettings = null;
+    let allocPickRows = [];
+    const ALLOC_PLATFORM_LABEL = { shopee: '蝦皮', momo: 'momo', moplus: 'mo+', coupang: '酷澎', '1shop': '官網', mamilove: '媽咪愛', usale: 'USALE' };
+
+    function allocToken() {
+      return shareToken || (document.getElementById('allocPassword') && document.getElementById('allocPassword').value.trim()) || '';
+    }
+
+    async function allocApi(path, options) {
+      const token = allocToken();
+      const opt = options || {};
+      const res = await fetch(SHARE_API + path, {
+        method: opt.method || 'GET',
+        headers: { 'X-Quote-Token': token, ...(opt.body ? { 'content-type': 'application/json' } : {}) },
+        body: opt.body ? JSON.stringify(opt.body) : undefined,
+      });
+      const type = res.headers.get('content-type') || '';
+      if (type.includes('text/csv')) {
+        const text = await res.text();
+        return { ok: res.ok, status: res.status, text };
+      }
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    }
+
+    async function allocLogin() {
+      const pwd = document.getElementById('allocPassword').value.trim();
+      if (!pwd) { alert('請輸入通行碼'); return; }
+      shareToken = pwd;
+      const { ok, data } = await shareApi('/api/products');
+      if (!ok) { shareToken = ''; alert(data.error || '通行碼錯誤'); return; }
+      shareRole = data.role || '';
+      localStorage.setItem(SHARE_TOKEN_KEY, pwd);
+      if (!localStorage.getItem(SHARE_USER_KEY)) localStorage.setItem(SHARE_USER_KEY, shareRole === 'reviewer' ? '審核' : '使用者');
+      sharedList = data.list || [];
+      onShareConnected();
+      loadAllocLatest();
+    }
+
+    async function initAllocTab() {
+      if (shareToken && document.getElementById('allocPassword') && !document.getElementById('allocPassword').value) {
+        document.getElementById('allocPassword').value = shareToken;
+      }
+      if (allocToken()) loadAllocLatest();
+    }
+
+    function allocPlatformName(p) {
+      return ALLOC_PLATFORM_LABEL[p] || p || '';
+    }
+
+    function renderAllocPriority(settings) {
+      const box = document.getElementById('allocPriorityRows');
+      if (!box) return;
+      const rows = ((settings && settings.platformPriority) || []).slice().sort((a, b) => a.tier - b.tier || a.platform.localeCompare(b.platform));
+      allocSettings.platformPriority = rows;
+      box.innerHTML = rows.map((row, idx) => `
+        <div class="flex items-center gap-2 text-sm">
+          <span class="w-20">${escHtml(allocPlatformName(row.platform))}</span>
+          <span class="text-gray-500">優先 ${row.tier}</span>
+          <button class="bg-gray-100 hover:bg-gray-200 px-2 py-0.5 rounded" onclick="moveAllocPriority(${idx}, -1)">上移</button>
+          <button class="bg-gray-100 hover:bg-gray-200 px-2 py-0.5 rounded" onclick="moveAllocPriority(${idx}, 1)">下移</button>
+          ${idx === 0 ? '' : `<button class="bg-gray-100 hover:bg-gray-200 px-2 py-0.5 rounded" onclick="tieAllocPriority(${idx})">與上一個並列</button>`}
+        </div>`).join('');
+    }
+
+    function moveAllocPriority(idx, dir) {
+      if (!allocSettings) return;
+      const rows = allocSettings.platformPriority.slice().sort((a, b) => a.tier - b.tier || a.platform.localeCompare(b.platform));
+      const next = idx + dir;
+      if (next < 0 || next >= rows.length) return;
+      const tmp = rows[idx];
+      rows[idx] = rows[next];
+      rows[next] = tmp;
+      rows.forEach((row, i) => { row.tier = i + 1; });
+      allocSettings.platformPriority = rows;
+      renderAllocPriority(allocSettings);
+    }
+
+    function tieAllocPriority(idx) {
+      if (!allocSettings) return;
+      const rows = allocSettings.platformPriority.slice().sort((a, b) => a.tier - b.tier || a.platform.localeCompare(b.platform));
+      if (idx <= 0) return;
+      rows[idx].tier = rows[idx - 1].tier;
+      allocSettings.platformPriority = rows;
+      renderAllocPriority(allocSettings);
+    }
+
+    function parseSkuSafetyText(text) {
+      const out = {};
+      String(text || '').split(/\n+/).forEach((line) => {
+        const parts = line.split(/[,\s]+/).filter(Boolean);
+        if (parts.length < 2) return;
+        out[parts[0].toUpperCase()] = Number(parts[1]) || 0;
+      });
+      return out;
+    }
+
+    function skuSafetyToText(map) {
+      return Object.entries(map || {}).map(([k, v]) => `${k},${v}`).join('\n');
+    }
+
+    async function loadAllocLatest() {
+      const statusEl = document.getElementById('allocStatus');
+      if (!allocToken()) { statusEl.textContent = '請先輸入通行碼'; return; }
+      statusEl.textContent = '載入中…';
+      const settingsRes = await allocApi('/api/allocation/settings');
+      if (settingsRes.ok) {
+        allocSettings = settingsRes.data.settings;
+        renderAllocPriority(allocSettings);
+        document.getElementById('allocGlobalSafety').value = allocSettings.globalSafetyStock || 0;
+        document.getElementById('allocSkuSafety').value = skuSafetyToText(allocSettings.skuSafety);
+      }
+      const { ok, data } = await allocApi('/api/allocation/latest');
+      if (!ok) { statusEl.textContent = data.error || '讀取失敗'; return; }
+      allocLatest = data;
+      statusEl.textContent = data.runId ? (`最近一次：${data.ranAt || ''}`) : '尚未跑過配貨';
+      renderAlloc();
+    }
+
+    function filteredAllocOrders() {
+      const platform = document.getElementById('allocPlatform').value;
+      const shop = document.getElementById('allocShop').value.trim().toLowerCase();
+      return ((allocLatest && allocLatest.orders) || []).filter((row) => {
+        if (platform && row.platform !== platform) return false;
+        if (shop && !(`${row.shopId || ''} ${row.shopName || ''}`.toLowerCase().includes(shop))) return false;
+        return true;
+      });
+    }
+
+    function renderAlloc() {
+      if (!allocLatest) return;
+      const orders = filteredAllocOrders();
+      const ship = orders.filter((o) => o.result === '可出貨').sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+      const shortage = orders.filter((o) => o.result === '缺貨');
+      const unmatched = orders.filter((o) => o.result === '待比對');
+      const summary = allocLatest.summary || {};
+      document.getElementById('allocSummary').innerHTML = [
+        ['可出貨', ship.length],
+        ['缺貨', shortage.length],
+        ['待比對', unmatched.length],
+        ['未列入（取消／已出貨等）', summary.excluded || 0],
+      ].map(([label, n]) => `<div class="bg-white rounded-lg shadow p-3"><div class="text-xs text-gray-500">${label}</div><div class="text-2xl font-semibold">${n}</div></div>`).join('');
+      const src = allocLatest.stockSource || {};
+      const meta = allocLatest.stockMeta || {};
+      document.getElementById('allocStockNote').textContent =
+        `${src.label || '庫存來源'}。品項 ${meta.itemCount || 0} 筆，其中 ${meta.missingUsaleStock || 0} 筆尚未同步 USALE 庫存（視為 0）。`;
+      document.getElementById('allocShipRows').innerHTML = ship.map((o) => `
+        <tr class="border-t">
+          <td class="px-3 py-2 text-right">${o.sequence || ''}</td>
+          <td class="px-3 py-2">${escHtml(allocPlatformName(o.platform))}</td>
+          <td class="px-3 py-2">${escHtml(o.shopName || o.shopId || '')}</td>
+          <td class="px-3 py-2 font-mono">${escHtml(o.platformOrderNo || '')}</td>
+          <td class="px-3 py-2">${escHtml(o.orderTime || '')}</td>
+          <td class="px-3 py-2">${escHtml(o.status || '')}</td>
+        </tr>`).join('') || '<tr><td class="px-3 py-4 text-gray-400" colspan="6">沒有可出貨訂單</td></tr>';
+      document.getElementById('allocShortRows').innerHTML = shortage.map((o) => `
+        <div class="border-b py-2">
+          <div class="font-medium">${escHtml(allocPlatformName(o.platform))} ${escHtml(o.platformOrderNo)} · ${escHtml(o.shopName || '')}</div>
+          ${(o.shortages || []).map((s) => `<div class="text-orange-700">缺 ${escHtml(s.code || s.skuKey)} ${escHtml(s.barcode || '')}：需要 ${s.need}，可用 ${s.have}，不足 ${s.short}</div>`).join('')}
+        </div>`).join('') || '<div class="text-gray-400">沒有缺貨訂單</div>';
+      document.getElementById('allocUnmatchRows').innerHTML = unmatched.map((o) => `
+        <div class="border-b py-2">${escHtml(allocPlatformName(o.platform))} ${escHtml(o.platformOrderNo)} · ${escHtml(o.skipReason || '待比對')}</div>
+      `).join('') || '<div class="text-gray-400">沒有待比對訂單</div>';
+      const pickMap = {};
+      ship.forEach((o) => {
+        (o.lines || []).forEach((line) => {
+          const key = line.skuKey || line.barcode || line.code;
+          if (!key) return;
+          if (!pickMap[key]) pickMap[key] = { barcode: line.barcode, code: line.code, name: line.name, style: line.style, size: line.size, qty: 0 };
+          pickMap[key].qty += Number(line.qty) || 0;
+        });
+      });
+      allocPickRows = Object.values(pickMap);
+      document.getElementById('allocPickRows').innerHTML = allocPickRows.map((row) => `
+        <tr class="border-t">
+          <td class="px-3 py-2 font-mono">${escHtml(row.barcode || '')}</td>
+          <td class="px-3 py-2 font-mono">${escHtml(row.code || '')}</td>
+          <td class="px-3 py-2">${escHtml(row.name || '')}</td>
+          <td class="px-3 py-2">${escHtml([row.style, row.size].filter(Boolean).join(' / '))}</td>
+          <td class="px-3 py-2 text-right">${row.qty || 0}</td>
+        </tr>`).join('') || '<tr><td class="px-3 py-4 text-gray-400" colspan="5">沒有揀貨資料</td></tr>';
+    }
+
+    async function runAlloc() {
+      if (shareRole === 'reviewer') { alert('審核帳號只能查看'); return; }
+      const statusEl = document.getElementById('allocStatus');
+      statusEl.textContent = '配貨中…';
+      const { ok, data } = await allocApi('/api/allocation/run', { method: 'POST', body: { actor: localStorage.getItem(SHARE_USER_KEY) || 'owner' } });
+      if (!ok) { statusEl.textContent = data.error || '配貨失敗'; alert(data.error || '配貨失敗'); return; }
+      allocLatest = data;
+      statusEl.textContent = `最近一次：${data.ranAt || ''}`;
+      renderAlloc();
+    }
+
+    async function saveAllocSettings() {
+      if (!allocSettings) return;
+      const body = {
+        platformPriority: allocSettings.platformPriority,
+        globalSafetyStock: Number(document.getElementById('allocGlobalSafety').value) || 0,
+        skuSafety: parseSkuSafetyText(document.getElementById('allocSkuSafety').value),
+        updatedBy: localStorage.getItem(SHARE_USER_KEY) || 'owner',
+      };
+      const { ok, data } = await allocApi('/api/allocation/settings', { method: 'PUT', body });
+      if (!ok) { alert(data.error || '儲存失敗'); return; }
+      allocSettings = data.settings;
+      renderAllocPriority(allocSettings);
+      alert('設定已儲存，請再按「重跑配貨」才會套用到結果。');
+    }
+
+    async function downloadAllocPicking() {
+      const header = ['品項條碼', '商品編號', '品名', '樣式', '尺寸', '揀貨數量'];
+      const lines = [header.join(',')].concat((allocPickRows || []).map((row) =>
+        [row.barcode, row.code, row.name, row.style, row.size, row.qty]
+          .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')
+      ));
+      const blob = new Blob(['\uFEFF' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '揀貨單.csv';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
   </script>
 
   <!-- =================== 平台訂單 Tab =================== -->
