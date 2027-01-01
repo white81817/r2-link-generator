@@ -1,0 +1,62 @@
+{
+  "code": 200,
+  "message": "OK",
+  "data": [
+    {
+      "shipmentBoxId": "642538970000000001",
+      "orderId": 22000009546234,
+      "orderedAt": "2027-01-01T14:17:13+08:00",
+      "orderer": {
+        "name": "測試買家",
+        "email": "buyer@example.com",
+        "safeNumber": "+886900000000",
+        "ordererNumber": null
+      },
+      "paidAt": "2027-01-01T14:17:13+08:00",
+      "status": "INSTRUCT",
+      "shippingPrice": { "currencyCode": "TWD", "units": 60, "nanos": 0 },
+      "parcelPrintMessage": "請放管理室",
+      "receiver": {
+        "name": "測試收件",
+        "safeNumber": "+886900000001",
+        "addr1": "不該保存的地址",
+        "postCode": "100"
+      },
+      "orderItems": [
+        {
+          "sequenceNo": "001",
+          "productId": 31846051,
+          "vendorItemId": 3242596358,
+          "vendorItemName": "收納箱, 黑色",
+          "shippingCount": 2,
+          "salesPrice": { "currencyCode": "TWD", "units": 199, "nanos": 0 },
+          "orderPrice": { "currencyCode": "TWD", "units": 398, "nanos": 0 },
+          "discountPrice": { "currencyCode": "TWD", "units": 10, "nanos": 0 },
+          "externalVendorSkuCode": "SH0S000400",
+          "sellerProductId": 80240831,
+          "sellerProductName": "收納箱",
+          "sellerProductItemName": "黑色",
+          "estimatedShippingDate": "2027-01-03",
+          "cancelCount": 0,
+          "holdCountForCancel": 0
+        },
+        {
+          "sequenceNo": "002",
+          "productId": 31846052,
+          "vendorItemId": 3242596359,
+          "vendorItemName": "收納箱, 白色",
+          "shippingCount": 1,
+          "salesPrice": { "currencyCode": "TWD", "units": 199, "nanos": 0 },
+          "orderPrice": { "currencyCode": "TWD", "units": 199, "nanos": 0 },
+          "externalVendorSkuCode": "SH0S000500",
+          "sellerProductId": 80240832,
+          "sellerProductName": "收納箱",
+          "sellerProductItemName": "白色"
+        }
+      ],
+      "invoiceNumber": "340010913442",
+      "seller": { "sellerName": "迪品酷澎店", "sellerId": "A00012345" }
+    }
+  ],
+  "nextToken": ""
+}

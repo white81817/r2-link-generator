@@ -32,7 +32,22 @@ import {
   orderRowToJson,
   itemRowToJson,
 } from './lib/platform-orders.js';
-import { coupangConfigStatus, listCoupangOrders } from './lib/coupang.js';
+import {
+  coupangConfigStatus,
+  getCoupangInventory,
+  getCoupangProduct,
+  listCoupangOrders,
+  listCoupangProducts,
+} from './lib/coupang.js';
+import { runCoupangCron, syncCoupangOrders } from './lib/coupang-sync.js';
+import { momoConfigStatus } from './lib/connectors.js';
+import {
+  bearerToken,
+  findMoplusShop,
+  moplusConfigStatus,
+  verifyMoplusCallback,
+} from './lib/moplus.js';
+import { applyMoplusCallback, runMoplusCron, syncMoplusShops } from './lib/moplus-sync.js';
 
 export { ProductIndex };
 
@@ -84,8 +99,8 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2027-01-01-shopee-prep-v1',
-  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang'],
+  version: '2027-01-01-platform-connectors-v4',
+  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang', 'momo', 'moplus'],
   timestamp: new Date().toISOString(),
 }));
 
@@ -2332,6 +2347,107 @@ app.get('/api/coupang/orders', async (c) => {
   return c.json({ ok: true, data: result.data });
 });
 
+app.post('/api/coupang/sync', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  let body = {};
+  try { body = await c.req.json(); } catch { body = {}; }
+  const result = await syncCoupangOrders(c.env, ordersDb(c.env), {
+    createdAtFrom: body.createdAtFrom || c.req.query('createdAtFrom'),
+    createdAtTo: body.createdAtTo || c.req.query('createdAtTo'),
+    status: body.status || c.req.query('status'),
+    actor: body.actor || 'owner',
+  });
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (result.status === 400 || result.status === 503) return c.json({ error: result.error }, result.status);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.get('/api/coupang/products', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const result = await listCoupangProducts(c.env, {
+    nextToken: c.req.query('nextToken') || '',
+    maxPerPage: c.req.query('maxPerPage') || '',
+    sellerProductId: c.req.query('sellerProductId') || '',
+    sellerProductName: c.req.query('sellerProductName') || '',
+    status: c.req.query('status') || '',
+  });
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (!result.ok) return c.json({ error: '酷澎商品查詢失敗', detail: result.data }, result.status || 502);
+  return c.json({ ok: true, data: result.data });
+});
+
+app.get('/api/coupang/products/:sellerProductId', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const result = await getCoupangProduct(c.env, c.req.param('sellerProductId'));
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (result.status === 400) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: '酷澎商品查詢失敗', detail: result.data }, result.status || 502);
+  return c.json({ ok: true, data: result.data });
+});
+
+app.get('/api/coupang/inventory/:vendorItemId', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const result = await getCoupangInventory(c.env, c.req.param('vendorItemId'));
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (result.status === 400) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: '酷澎庫存查詢失敗', detail: result.data }, result.status || 502);
+  return c.json({ ok: true, data: result.data });
+});
+
+// ── momo：規格未到，只回狀態。mo+：OrderQuery 同步 ─────────────────────────
+app.get('/api/momo/status', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  return c.json({ ok: true, ...momoConfigStatus(c.env) });
+});
+
+app.get('/api/moplus/status', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  return c.json({ ok: true, ...moplusConfigStatus(c.env) });
+});
+
+app.post('/api/moplus/sync', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const body = await c.req.json().catch(() => ({}));
+  const result = await syncMoplusShops(c.env, ordersDb(c.env), {
+    shopId: body && body.shopId,
+    fromDate: body && body.fromDate,
+    toDate: body && body.toDate,
+    orderStatus: body && body.orderStatus,
+    queryDateType: body && body.queryDateType,
+  });
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing, shops: result.shops }, 503);
+  if (result.status === 404) return c.json({ error: result.error }, 404);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+async function handleMoplusCallback(c, shopId) {
+  const auth = verifyMoplusCallback(c.env, bearerToken(c.req.header('Authorization')), shopId);
+  if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+  const shop = findMoplusShop(c.env, auth.shop.shopId);
+  let payload = null;
+  const raw = await c.req.text();
+  try { payload = raw ? JSON.parse(raw) : null; } catch { payload = null; }
+  const result = await applyMoplusCallback(c.env, ordersDb(c.env), shop, payload);
+  return c.json({ ok: result.ok, accepted: true, ...result });
+}
+
+app.post('/api/moplus/notifications', (c) => handleMoplusCallback(c, ''));
+app.post('/api/moplus/notifications/:shopId', (c) => handleMoplusCallback(c, c.req.param('shopId')));
+
 
 // ── Fetch handler：外層 wrapper 確保 CORS 覆蓋所有 response ─────────────────
 export default {
@@ -2348,5 +2464,13 @@ export default {
     const newHeaders = new Headers(response.headers);
     Object.entries(cors).forEach(([k, v]) => newHeaders.set(k, v));
     return new Response(response.body, { status: response.status, headers: newHeaders });
+  },
+
+  async scheduled(event, env, ctx) {
+    // 每小時第 20 分（UTC）。金鑰未齊時直接略過，不打 relay、不寫入。
+    ctx.waitUntil((async () => {
+      await runCoupangCron(env, env.ORDERS_DB);
+      await runMoplusCron(env, env.ORDERS_DB);
+    })());
   },
 };

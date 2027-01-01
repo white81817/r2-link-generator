@@ -8,3 +8,16 @@ REVIEWER_PASSWORD=test-reviewer-pass
 # COUPANG_SECRET_KEY=
 # COUPANG_VENDOR_ID=
 # RELAY_TOKEN=
+# momo 規格未到前請留空，狀態會維持 enabled:false
+# MOMO_SUPPLIER_NO=
+# MOMO_ACCOUNT=
+# MOMO_PASSWORD=
+# 完整 OTP 序號。程式只取後三碼。若已有後三碼，可改設 MOMO_OTP_LAST3 覆蓋。
+# MOMO_OTP_SERIAL=
+# MOMO_OTP_LAST3=
+# mo+ 每家店一把 token。店名可省略。不要把 token 寫進 Git。
+# 正式店名：MOPLUS_SHOP_NAME_1=ColorFan、MOPLUS_SHOP_NAME_2=SHANER
+# MOPLUS_API_TOKEN_1=
+# MOPLUS_SHOP_NAME_1=
+# MOPLUS_API_TOKEN_2=
+# MOPLUS_SHOP_NAME_2=
