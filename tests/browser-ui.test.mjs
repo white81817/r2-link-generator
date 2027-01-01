@@ -12,16 +12,16 @@ page.on('dialog', async (d) => { await d.accept(); });
 
 await page.goto('http://127.0.0.1:8080/about.html', { waitUntil: 'domcontentloaded' });
 const aboutZh = await page.locator('body').innerText();
-check('系統介紹頁免登入可看中文', /台灣迪品有限公司/.test(aboutZh) && /內部/.test(aboutZh) && /adam@deepingtw\.com/.test(aboutZh) && /待填：資安負責人/.test(aboutZh), aboutZh.slice(0, 80));
+check('系統介紹頁免登入可看中文', /台灣迪品有限公司/.test(aboutZh) && /內部/.test(aboutZh) && /adam@deepingtw\.com/.test(aboutZh) && /張維成/.test(aboutZh) && !/待填/.test(aboutZh), aboutZh.slice(0, 80));
 await page.goto('http://127.0.0.1:8080/about.html?lang=en', { waitUntil: 'domcontentloaded' });
 const aboutEn = await page.locator('body').innerText();
-check('系統介紹頁有英文', /internal company use only/.test(aboutEn) && /adam@deepingtw\.com/.test(aboutEn) && /TBD: security officer/.test(aboutEn));
+check('系統介紹頁有英文', /internal company use only/.test(aboutEn) && /adam@deepingtw\.com/.test(aboutEn) && /Adam Chang/.test(aboutEn) && !/TBD/.test(aboutEn));
 await page.goto('http://127.0.0.1:8080/privacy.html', { waitUntil: 'domcontentloaded' });
 const privacyZh = await page.locator('body').innerText();
-check('隱私政策頁免登入可看', /隱私政策/.test(privacyZh) && /不蒐集、不儲存/.test(privacyZh) && /adam@deepingtw\.com/.test(privacyZh) && /待填：資安負責人/.test(privacyZh) && !/待填：聯絡 Email/.test(privacyZh));
+check('隱私政策頁免登入可看', /隱私政策/.test(privacyZh) && /不蒐集、不儲存/.test(privacyZh) && /adam@deepingtw\.com/.test(privacyZh) && /張維成/.test(privacyZh) && !/待填/.test(privacyZh));
 await page.goto('http://127.0.0.1:8080/privacy.html?lang=en', { waitUntil: 'domcontentloaded' });
 const privacyEn = await page.locator('body').innerText();
-check('隱私政策頁有英文', /Privacy Policy/.test(privacyEn) && /do not collect or store/.test(privacyEn) && /adam@deepingtw\.com/.test(privacyEn) && /TBD: security officer/.test(privacyEn) && !/TBD: contact email/.test(privacyEn));
+check('隱私政策頁有英文', /Privacy Policy/.test(privacyEn) && /do not collect or store/.test(privacyEn) && /adam@deepingtw\.com/.test(privacyEn) && /Adam Chang/.test(privacyEn) && !/TBD/.test(privacyEn));
 
 await page.goto('http://127.0.0.1:8080/index.html', { waitUntil: 'domcontentloaded' });
 const footer = await page.locator('.site-footer').innerText();
