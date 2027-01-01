@@ -55,7 +55,7 @@ import {
   runAllocation,
   saveAllocationSettings,
 } from './lib/allocation-store.js';
-import { filterAllocationView, STOCK_SOURCE } from './lib/allocation.js';
+import { STOCK_SOURCE } from './lib/allocation.js';
 import {
   attachProcessing,
   changeProcessStatus,
@@ -115,7 +115,7 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2027-01-02-orders-alloc-v1',
+  version: '2027-01-02-orders-alloc-v2',
   features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang', 'momo', 'moplus', 'allocation'],
   timestamp: new Date().toISOString(),
 }));
@@ -2367,11 +2367,13 @@ app.get('/api/allocation/latest', async (c) => {
   }
   const db = ordersDb(c.env);
   if (!db) return dbMissing(c);
-  const latest = await loadLatestAllocation(db);
-  return c.json(filterAllocationView(latest, {
+  const latest = await loadLatestAllocation(db, {
+    page: c.req.query('page'),
+    pageSize: c.req.query('pageSize'),
     platform: c.req.query('platform'),
     shop: c.req.query('shop'),
-  }));
+  });
+  return c.json(latest);
 });
 
 app.post('/api/allocation/run', async (c) => {

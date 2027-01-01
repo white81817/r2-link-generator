@@ -40,7 +40,7 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health drafts version', health.data.version === '2027-01-02-orders-alloc-v1', health.data.version);
+check('health drafts version', health.data.version === '2027-01-02-orders-alloc-v2', health.data.version);
 check('health 含 dev-drafts', Array.isArray(health.data.features) && health.data.features.includes('dev-drafts'), JSON.stringify(health.data.features));
 check('health 含 platform-orders', Array.isArray(health.data.features) && health.data.features.includes('platform-orders'), JSON.stringify(health.data.features));
 check('health 含 allocation', Array.isArray(health.data.features) && health.data.features.includes('allocation'), JSON.stringify(health.data.features));
@@ -325,8 +325,9 @@ check('更新後明細被取代', (afterUpdate.data.items || []).length === 1, S
 
 const allocNoAuth = await req('/api/allocation/latest');
 check('配貨結果未授權 401', allocNoAuth.status === 401, String(allocNoAuth.status));
-const allocReviewerRead = await req('/api/allocation/latest', { token: REVIEWER });
+const allocReviewerRead = await req('/api/allocation/latest?page=1&pageSize=50', { token: REVIEWER });
 check('審核帳號可讀配貨結果', allocReviewerRead.ok, String(allocReviewerRead.status));
+check('配貨結果有分頁', allocReviewerRead.data.page === 1 && allocReviewerRead.data.pageSize === 50 && Array.isArray(allocReviewerRead.data.orders), JSON.stringify({ page: allocReviewerRead.data.page, pageSize: allocReviewerRead.data.pageSize, n: (allocReviewerRead.data.orders || []).length }));
 const allocReviewerRun = await req('/api/allocation/run', { method: 'POST', token: REVIEWER, body: {} });
 check('審核帳號不能重跑配貨', allocReviewerRun.status === 401, String(allocReviewerRun.status));
 const allocUserRun = await req('/api/allocation/run', { method: 'POST', token: USER, body: {} });

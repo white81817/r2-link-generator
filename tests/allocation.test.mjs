@@ -318,6 +318,37 @@ test('組合成員有條碼但對不到時不改用商品編號', () => {
   assert.equal(result.orders[0].result, RESULT_UNMATCHED);
 });
 
+test('四千筆訂單配貨在時限內完成且不超賣', () => {
+  const orders = [];
+  const itemsByOrderId = {};
+  for (let i = 1; i <= 4000; i++) {
+    const shipped = i % 5 === 0;
+    const items = [matched('BC1', 1)];
+    orders.push(order({
+      id: i,
+      platform: i % 2 ? 'shopee' : '1shop',
+      no: `S${i}`,
+      time: `2027-01-01T${String(Math.floor(i / 200) % 24).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00+08:00`,
+      status: shipped ? '已出貨' : '待出貨',
+      items,
+    }));
+    itemsByOrderId[i] = items;
+  }
+  const started = Date.now();
+  const result = allocateOrders({
+    settings: defaultSettings(),
+    stockItems: stockItems({ BC1: { stock: 120 } }),
+    orders,
+    itemsByOrderId,
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(result.summary.considered, 3200);
+  assert.equal(result.summary.shippable, 120);
+  assert.equal(result.summary.shortage, 3080);
+  assert.equal(result.reserved[0].reservedQty, 120);
+  assert.ok(elapsed < 2000, `配貨計算花了 ${elapsed}ms`);
+});
+
 test('同一批輸入重跑結果相同', () => {
   const input = {
     settings: defaultSettings(),

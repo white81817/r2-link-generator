@@ -1,5 +1,6 @@
 // 訂單內部處理狀態。不改平台 status，也不呼叫平台 API。
 
+import { chunkIds, runD1Batch } from './d1-batch.js';
 import { itemRowToJson, orderRowToJson } from './platform-orders.js';
 import {
   LOCKED_PROCESS_STATUSES,
@@ -61,28 +62,16 @@ function parseJson(raw, fallback) {
   try { return JSON.parse(raw); } catch { return fallback; }
 }
 
+let processingSchemaReady = false;
+
 export async function ensureProcessingSchema(db) {
-  for (const sql of PROCESSING_SCHEMA) await db.prepare(sql).run();
+  if (processingSchemaReady) return;
+  await runD1Batch(db, PROCESSING_SCHEMA.map((sql) => db.prepare(sql)));
+  processingSchemaReady = true;
 }
 
-async function writeLog(db, row) {
-  await db.prepare(`
-    INSERT INTO order_processing_log (
-      order_id, platform, platform_order_no, from_status, to_status, actor, note, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(
-    row.orderId, row.platform, row.platformOrderNo, row.fromStatus || '', row.toStatus,
-    String(row.actor || '').slice(0, 40), String(row.note || '').slice(0, 200),
-    row.createdAt || new Date().toISOString(),
-  ).run();
-}
-
-async function releaseReservations(db, orderId) {
-  await db.prepare('DELETE FROM order_reservations WHERE order_id = ?').bind(orderId).run();
-}
-
-async function saveProcessing(db, row) {
-  await db.prepare(`
+function processingUpsert(db, row) {
+  return db.prepare(`
     INSERT INTO order_processing (
       order_id, platform, platform_order_no, process_status, held_from, sequence,
       shortages_json, lines_json, updated_at, updated_by
@@ -102,7 +91,41 @@ async function saveProcessing(db, row) {
     row.sequence == null ? null : row.sequence,
     JSON.stringify(row.shortages || []), JSON.stringify(row.lines || []),
     row.updatedAt, String(row.updatedBy || '').slice(0, 40),
-  ).run();
+  );
+}
+
+function logInsert(db, row) {
+  return db.prepare(`
+    INSERT INTO order_processing_log (
+      order_id, platform, platform_order_no, from_status, to_status, actor, note, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(
+    row.orderId, row.platform, row.platformOrderNo, row.fromStatus || '', row.toStatus,
+    String(row.actor || '').slice(0, 40), String(row.note || '').slice(0, 200),
+    row.createdAt || new Date().toISOString(),
+  );
+}
+
+async function writeLog(db, row) {
+  await logInsert(db, row).run();
+}
+
+async function releaseReservations(db, orderId) {
+  await db.prepare('DELETE FROM order_reservations WHERE order_id = ?').bind(orderId).run();
+}
+
+async function releaseReservationsMany(db, orderIds) {
+  const statements = [];
+  for (const ids of chunkIds(orderIds)) {
+    statements.push(
+      db.prepare(`DELETE FROM order_reservations WHERE order_id IN (${ids.map(() => '?').join(',')})`).bind(...ids),
+    );
+  }
+  await runD1Batch(db, statements);
+}
+
+async function saveProcessing(db, row) {
+  await processingUpsert(db, row).run();
 }
 
 export async function loadProcessingMap(db) {
@@ -115,9 +138,13 @@ export async function loadProcessingMap(db) {
 
 export async function syncProcessingFromPlatform(db, actor = 'system') {
   await ensureProcessingSchema(db);
-  const orders = await db.prepare('SELECT * FROM platform_orders').all();
+  const orders = await db.prepare(
+    'SELECT id, platform, platform_order_no, status, ship_status FROM platform_orders',
+  ).all();
   const processing = await loadProcessingMap(db);
   const now = new Date().toISOString();
+  const releaseIds = [];
+  const writes = [];
   let changed = 0;
 
   for (const raw of orders.results || []) {
@@ -128,23 +155,25 @@ export async function syncProcessingFromPlatform(db, actor = 'system') {
 
     if (life === 'cancelled') {
       if (from !== PROCESS_CANCELLED) {
-        await releaseReservations(db, order.id);
-        await saveProcessing(db, {
-          orderId: order.id,
-          platform: order.platform,
-          platformOrderNo: order.platformOrderNo,
-          processStatus: PROCESS_CANCELLED,
-          heldFrom: null,
-          sequence: null,
-          shortages: [],
-          lines: current ? parseJson(current.lines_json, []) : [],
-          updatedAt: now,
-          updatedBy: actor,
-        });
-        await writeLog(db, {
-          orderId: order.id, platform: order.platform, platformOrderNo: order.platformOrderNo,
-          fromStatus: from || PROCESS_PENDING, toStatus: PROCESS_CANCELLED, actor,
-          note: '平台狀態為取消，已釋放預留庫存', createdAt: now,
+        releaseIds.push(order.id);
+        writes.push({
+          save: {
+            orderId: order.id,
+            platform: order.platform,
+            platformOrderNo: order.platformOrderNo,
+            processStatus: PROCESS_CANCELLED,
+            heldFrom: null,
+            sequence: null,
+            shortages: [],
+            lines: current ? parseJson(current.lines_json, []) : [],
+            updatedAt: now,
+            updatedBy: actor,
+          },
+          log: {
+            orderId: order.id, platform: order.platform, platformOrderNo: order.platformOrderNo,
+            fromStatus: from || PROCESS_PENDING, toStatus: PROCESS_CANCELLED, actor,
+            note: '平台狀態為取消，已釋放預留庫存', createdAt: now,
+          },
         });
         changed += 1;
       }
@@ -153,23 +182,25 @@ export async function syncProcessingFromPlatform(db, actor = 'system') {
 
     if (life === 'shipped') {
       if (from !== PROCESS_SHIPPED && from !== PROCESS_CANCELLED) {
-        await releaseReservations(db, order.id);
-        await saveProcessing(db, {
-          orderId: order.id,
-          platform: order.platform,
-          platformOrderNo: order.platformOrderNo,
-          processStatus: PROCESS_SHIPPED,
-          heldFrom: null,
-          sequence: current ? current.sequence : null,
-          shortages: [],
-          lines: current ? parseJson(current.lines_json, []) : [],
-          updatedAt: now,
-          updatedBy: actor,
-        });
-        await writeLog(db, {
-          orderId: order.id, platform: order.platform, platformOrderNo: order.platformOrderNo,
-          fromStatus: from || PROCESS_PENDING, toStatus: PROCESS_SHIPPED, actor,
-          note: '平台狀態已出貨', createdAt: now,
+        releaseIds.push(order.id);
+        writes.push({
+          save: {
+            orderId: order.id,
+            platform: order.platform,
+            platformOrderNo: order.platformOrderNo,
+            processStatus: PROCESS_SHIPPED,
+            heldFrom: null,
+            sequence: current ? current.sequence : null,
+            shortages: [],
+            lines: current ? parseJson(current.lines_json, []) : [],
+            updatedAt: now,
+            updatedBy: actor,
+          },
+          log: {
+            orderId: order.id, platform: order.platform, platformOrderNo: order.platformOrderNo,
+            fromStatus: from || PROCESS_PENDING, toStatus: PROCESS_SHIPPED, actor,
+            note: '平台狀態已出貨', createdAt: now,
+          },
         });
         changed += 1;
       }
@@ -177,25 +208,35 @@ export async function syncProcessingFromPlatform(db, actor = 'system') {
     }
 
     if (!current) {
-      await saveProcessing(db, {
-        orderId: order.id,
-        platform: order.platform,
-        platformOrderNo: order.platformOrderNo,
-        processStatus: PROCESS_PENDING,
-        heldFrom: null,
-        sequence: null,
-        shortages: [],
-        lines: [],
-        updatedAt: now,
-        updatedBy: actor,
-      });
-      await writeLog(db, {
-        orderId: order.id, platform: order.platform, platformOrderNo: order.platformOrderNo,
-        fromStatus: '', toStatus: PROCESS_PENDING, actor, note: '新訂單', createdAt: now,
+      writes.push({
+        save: {
+          orderId: order.id,
+          platform: order.platform,
+          platformOrderNo: order.platformOrderNo,
+          processStatus: PROCESS_PENDING,
+          heldFrom: null,
+          sequence: null,
+          shortages: [],
+          lines: [],
+          updatedAt: now,
+          updatedBy: actor,
+        },
+        log: {
+          orderId: order.id, platform: order.platform, platformOrderNo: order.platformOrderNo,
+          fromStatus: '', toStatus: PROCESS_PENDING, actor, note: '新訂單', createdAt: now,
+        },
       });
       changed += 1;
     }
   }
+
+  if (releaseIds.length) await releaseReservationsMany(db, releaseIds);
+  const statements = [];
+  for (const row of writes) {
+    statements.push(processingUpsert(db, row.save));
+    statements.push(logInsert(db, row.log));
+  }
+  await runD1Batch(db, statements);
   return { changed };
 }
 
@@ -236,6 +277,8 @@ export async function applyAllocationResults(db, results, actor) {
   await ensureProcessingSchema(db);
   const now = new Date().toISOString();
   const processing = await loadProcessingMap(db);
+  const releaseIds = [];
+  const statements = [];
 
   // 只重寫這次有重新評估的訂單預留；已鎖定訂單的預留不動。
   for (const row of results || []) {
@@ -243,20 +286,20 @@ export async function applyAllocationResults(db, results, actor) {
     const from = current ? current.process_status : PROCESS_PENDING;
     if (current && !REALLOC_PROCESS_STATUSES.has(from) && from !== PROCESS_PENDING) continue;
 
-    await releaseReservations(db, row.orderId);
+    releaseIds.push(row.orderId);
     if (row.result === PROCESS_SHIPPABLE) {
       for (const line of row.lines || []) {
-        await db.prepare(`
+        statements.push(db.prepare(`
           INSERT INTO order_reservations (order_id, sku_key, barcode, code, name, style, size, qty)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
           row.orderId, line.skuKey, line.barcode || '', line.code || '', line.name || '',
           line.style || '', line.size || '', line.qty || 0,
-        ).run();
+        ));
       }
     }
 
-    await saveProcessing(db, {
+    statements.push(processingUpsert(db, {
       orderId: row.orderId,
       platform: row.platform,
       platformOrderNo: row.platformOrderNo,
@@ -267,14 +310,17 @@ export async function applyAllocationResults(db, results, actor) {
       lines: row.lines || [],
       updatedAt: now,
       updatedBy: actor,
-    });
+    }));
     if (from !== row.result) {
-      await writeLog(db, {
+      statements.push(logInsert(db, {
         orderId: row.orderId, platform: row.platform, platformOrderNo: row.platformOrderNo,
         fromStatus: from, toStatus: row.result, actor, note: '配貨', createdAt: now,
-      });
+      }));
     }
   }
+
+  if (releaseIds.length) await releaseReservationsMany(db, releaseIds);
+  await runD1Batch(db, statements);
 }
 
 export async function changeProcessStatus(db, { orderIds, status, actor, note }) {
@@ -389,10 +435,25 @@ export async function pickingForOrders(db, orderIds) {
   return [...map.values()].sort((a, b) => String(a.skuKey).localeCompare(String(b.skuKey)));
 }
 
-export async function loadOrderItemsMap(db) {
-  const itemRows = await db.prepare('SELECT * FROM platform_order_items').all();
+export async function loadOrderItemsMap(db, orderIds) {
   const itemsByOrderId = {};
-  for (const row of itemRows.results || []) {
+  const ids = orderIds == null ? null : [...new Set((orderIds || []).map((id) => Number(id)).filter((id) => Number.isFinite(id)))];
+  if (ids && !ids.length) return itemsByOrderId;
+
+  const rows = [];
+  if (!ids) {
+    const itemRows = await db.prepare('SELECT * FROM platform_order_items').all();
+    rows.push(...(itemRows.results || []));
+  } else {
+    for (const chunk of chunkIds(ids)) {
+      const itemRows = await db.prepare(
+        `SELECT * FROM platform_order_items WHERE order_id IN (${chunk.map(() => '?').join(',')})`,
+      ).bind(...chunk).all();
+      rows.push(...(itemRows.results || []));
+    }
+  }
+
+  for (const row of rows) {
     if (!itemsByOrderId[row.order_id]) itemsByOrderId[row.order_id] = [];
     itemsByOrderId[row.order_id].push(itemRowToJson(row));
   }
