@@ -12,6 +12,8 @@ REVIEWER_PASSWORD=test-reviewer-pass
 # MOMO_SUPPLIER_NO=
 # MOMO_ACCOUNT=
 # MOMO_PASSWORD=
+# 完整 OTP 序號。程式只取後三碼。若已有後三碼，可改設 MOMO_OTP_LAST3 覆蓋。
+# MOMO_OTP_SERIAL=
 # MOMO_OTP_LAST3=
-# MOPLUS_API_TOKEN=
-# MOPLUS_WEBHOOK_SECRET=
+# 兩家 mo+ 店放在同一個 JSON secret。不要把 token 或 webhookSecret 寫進 Git。
+# MOPLUS_SHOPS=[{"shopId":"shop-a","shopName":"店A","token":"","webhookSecret":""},{"shopId":"shop-b","shopName":"店B","token":"","webhookSecret":""}]

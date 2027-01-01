@@ -25,9 +25,9 @@ JSON: { url, method, headers, body }
 | `MOMO_SUPPLIER_NO` | momo 供應商編號 | momo 維持停用 |
 | `MOMO_ACCOUNT` | momo SCM 帳號 | momo 維持停用 |
 | `MOMO_PASSWORD` | momo SCM 密碼 | momo 維持停用 |
-| `MOMO_OTP_LAST3` | momo OTP 後三碼 | momo 維持停用 |
-| `MOPLUS_API_TOKEN` | mo+ API token | mo+ 維持停用 |
-| `MOPLUS_WEBHOOK_SECRET` | mo+ 新單通知驗證 | 通知端點回 503 |
+| `MOMO_OTP_SERIAL` | momo OTP 完整序號。程式只取後三碼 | 若也沒有 `MOMO_OTP_LAST3`，momo 維持未設定 |
+| `MOMO_OTP_LAST3` | 可選。若已知道後三碼，用這個覆蓋序號推導結果 | 沒設時改從 `MOMO_OTP_SERIAL` 取後三碼 |
+| `MOPLUS_SHOPS` | 兩家 mo+ 店的 JSON 陣列，見下方 | mo+ 維持停用 |
 
 `REVIEWER_PASSWORD` 仍是審核唯讀帳號，不能呼叫同步或平台狀態以外的寫入。平台狀態與同步只接受老闆通行碼 `QUOTE_ADMIN_PASSWORD`。
 
@@ -72,7 +72,7 @@ JSON: { url, method, headers, body }
 這次沒有正式酷澎金鑰，也沒有從白名單 IP 打過正式 API。下列項目依公開文件實作，上線後要用真實回應再對一次：
 
 - 台灣賣場回傳的 `currencyCode` 是否為 `TWD`
-- 同一 `orderId` 若拆成多個 `shipmentBoxId`，目前以 `orderId` 當 `platformOrderNo`，後寫入的出貨單會覆蓋前一筆
+- 同一 `orderId` 若拆成多個 `shipmentBoxId`，同步會先合併品項、金額與物流單號，再寫成一筆訂單
 - 商品明細的 `barcode` 是否就是公司內部品項條碼
 - relay 實際回傳是原始 JSON 還是 `{ status, body }` 包裝
 
@@ -84,25 +84,53 @@ CGF 訂單依文件不會出現在 Open API，需在 Wing 查看。
 
 - 連線器介面：`status` / `fetchOrders` / `mapToPlatformOrders` / `sync`
 - `GET /api/momo/status`：固定 `enabled: false`，`specReady: false`
-- 密鑰名稱如上表
+- 登入需要 OTP 序號的**後三碼**。把完整序號放進 `MOMO_OTP_SERIAL`，程式只取最後三個字元。若已經知道後三碼，可另設 `MOMO_OTP_LAST3`，它會覆蓋序號推導結果。狀態回應只說明 OTP 是否已設定，不回傳序號或後三碼。
 
 **TODO：** 負責人從 momo 賣家後台下載規格後，再實作登入、拉單、對應與同步。不要猜測端點。對外呼叫仍須走 relay。
 
-## mo+（僅骨架）
+## mo+（僅骨架，兩家店）
 
-規格同樣不公開。目前只提供：
+規格同樣不公開。兩家店放在同一個 secret `MOPLUS_SHOPS`，不要拆成 `MOPLUS_API_TOKEN_1` 這種編號密鑰。一家店一列，之後要加店也只改這份 JSON：
 
-- `GET /api/moplus/status`：固定 `enabled: false`
-- `POST /api/moplus/notifications`：mo+ 可把新單通知 POST 到這個網址。需帶 `X-Moplus-Webhook-Secret` 或 `Authorization: Bearer <secret>`。通過後只記錄長度與 SHA-256，不保存原文、不寫入訂單。
+```json
+[
+  {
+    "shopId": "shop-a",
+    "shopName": "店A",
+    "token": "這家店的 API token",
+    "webhookSecret": "這家店自己的通知密鑰"
+  },
+  {
+    "shopId": "shop-b",
+    "shopName": "店B",
+    "token": "這家店的 API token",
+    "webhookSecret": "這家店自己的通知密鑰"
+  }
+]
+```
+
+`shopId` 由負責人自訂，只要兩家不重複。`token` 與 `webhookSecret` 只放 Worker secret，不要寫進 Git。狀態 API 只回 `shopId`、`shopName`、是否已設定，不回傳 token 或 webhook 密鑰。
+
+目前只提供：
+
+- `GET /api/moplus/status`：固定 `enabled: false`，並附上每家店的設定狀態
+- `POST /api/moplus/sync`：可帶 `{ "shopId": "shop-a" }` 只同步一家；不帶則兩家各跑一次。規格未到前不會拉單，但每家店各寫一筆 sync log
+- `POST /api/moplus/notifications/:shopId`：路徑決定是哪一家店，並用該店的 `webhookSecret` 驗證。需帶 `X-Moplus-Webhook-Secret` 或 `Authorization: Bearer <該店密鑰>`。通過後只記錄店家、長度與 SHA-256，不保存原文、不寫入訂單
+- 沒有店家路徑的 `POST /api/moplus/notifications` 會回 400，避免兩家店的通知混在一起
+
+規格到位後，寫入 `platform_orders` 時會帶上該店的 `shopId` 與 `shopName`。
 
 **TODO：** 規格到位後再驗證通知內容並轉成 `platform_orders`。
 
-通知網址（部署後）：`https://didibox-api.adam-061.workers.dev/api/moplus/notifications`  
-若已綁自訂網域，也可用 `https://api.didibox.cc/api/moplus/notifications`。
+通知網址（部署後，把 `shop-a` 換成該店的 `shopId`）：
+
+`https://didibox-api.adam-061.workers.dev/api/moplus/notifications/shop-a`
+
+若已綁自訂網域，也可用 `https://api.didibox.cc/api/moplus/notifications/shop-a`。
 
 ## 負責人需要提供
 
 1. 酷澎 Wing 的 Access Key、Secret Key、Vendor ID，以及 IP 白名單是否已含 `201.79.109.43`
-2. momo SCM API 規格，以及之後要設定的四個 momo 密鑰
-3. mo+ API 規格、`MOPLUS_API_TOKEN`，以及自行產生的 `MOPLUS_WEBHOOK_SECRET`
+2. momo SCM API 規格、供應商編號、帳號、密碼，以及 OTP 完整序號（`MOMO_OTP_SERIAL`）
+3. 兩家 mo+ 的 API 規格、各自的 shopId／店名／token，以及各自的通知密鑰，組成 `MOPLUS_SHOPS`
 4. 合併與部署由負責人決定。推 `main` 會觸發 Workers Builds

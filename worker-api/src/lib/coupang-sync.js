@@ -78,13 +78,18 @@ export function mapCoupangOrdersheet(sheet, { vendorId, catalogByVendorItemId } 
     refer: src.refer,
   });
 
+  const shipmentBoxIds = Array.isArray(src.shipmentBoxIds) && src.shipmentBoxIds.length
+    ? src.shipmentBoxIds.map(str).filter(Boolean)
+    : [str(src.shipmentBoxId)].filter(Boolean);
+  extra.shipmentBoxIds = shipmentBoxIds;
+
   return normalizeOrder({
     platform: 'coupang',
     shopId: str(vendorId || (src.seller && src.seller.sellerId)),
     shopName: str(src.seller && src.seller.sellerName),
     platformOrderNo: str(src.orderId),
     source: 'coupang-api',
-    sourceOrderNo: str(src.shipmentBoxId),
+    sourceOrderNo: shipmentBoxIds.join(','),
     orderTime: str(src.orderedAt),
     payTime: str(src.paidAt),
     shipBy: str(itemsIn[0] && (itemsIn[0].plannedShippingDate || itemsIn[0].estimatedShippingDate)),
@@ -99,6 +104,50 @@ export function mapCoupangOrdersheet(sheet, { vendorId, catalogByVendorItemId } 
     extra,
     items,
   }, 'coupang');
+}
+
+export function mergeCoupangShipments(sheets) {
+  const groups = new Map();
+  for (const sheet of sheets || []) {
+    const orderId = str(sheet && sheet.orderId);
+    if (!orderId) continue;
+    if (!groups.has(orderId)) groups.set(orderId, []);
+    groups.get(orderId).push(sheet);
+  }
+  const merged = [];
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      merged.push(group[0]);
+      continue;
+    }
+    const first = group[0];
+    const orderItems = [];
+    const shipmentBoxIds = [];
+    const tracking = [];
+    let shipping = 0;
+    for (const sheet of group) {
+      const boxId = str(sheet.shipmentBoxId);
+      if (boxId) shipmentBoxIds.push(boxId);
+      if (str(sheet.invoiceNumber)) tracking.push(str(sheet.invoiceNumber));
+      shipping += coupangMoney(sheet.shippingPrice) || 0;
+      for (const item of sheet.orderItems || []) {
+        orderItems.push({
+          ...item,
+          sequenceNo: `${boxId || 'box'}-${str(item && item.sequenceNo) || orderItems.length + 1}`,
+        });
+      }
+    }
+    merged.push({
+      ...first,
+      shipmentBoxId: shipmentBoxIds[0] || first.shipmentBoxId,
+      shipmentBoxIds,
+      invoiceNumber: [...new Set(tracking)].join(','),
+      shippingPrice: shipping,
+      splitShipping: true,
+      orderItems,
+    });
+  }
+  return merged;
 }
 
 async function loadCatalogForSheets(env, sheets, fetchImpl) {
@@ -162,9 +211,11 @@ export async function syncCoupangOrders(env, db, options = {}) {
       continue;
     }
     sheets.push(...(result.sheets || []));
+    if (result.truncated) fetchErrors.push(`${st}: ${result.error}`);
   }
 
-  const { catalog, errors: catalogErrors } = await loadCatalogForSheets(env, sheets, fetchImpl);
+  const mergedSheets = mergeCoupangShipments(sheets);
+  const { catalog, errors: catalogErrors } = await loadCatalogForSheets(env, mergedSheets, fetchImpl);
   const lookup = buildLookupFromItems(await loadProductItems(env));
   let upserted = 0;
   let failed = 0;
@@ -173,7 +224,7 @@ export async function syncCoupangOrders(env, db, options = {}) {
   const errors = [...fetchErrors, ...catalogErrors];
 
   const seen = new Set();
-  for (const sheet of sheets) {
+  for (const sheet of mergedSheets) {
     try {
       const order = mapCoupangOrdersheet(sheet, {
         vendorId: env.COUPANG_VENDOR_ID,
@@ -230,6 +281,7 @@ export async function syncCoupangOrders(env, db, options = {}) {
     statuses,
     pages,
     fetched: sheets.length,
+    orders: mergedSheets.length,
     upserted,
     failed,
     unmatchedItems,

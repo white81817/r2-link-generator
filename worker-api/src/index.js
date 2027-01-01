@@ -44,7 +44,9 @@ import {
   momoConfigStatus,
   moplusConfigStatus,
   sha256Hex,
+  syncMoplusShops,
   verifyMoplusWebhook,
+  writeConnectorSyncLog,
 } from './lib/connectors.js';
 
 export { ProductIndex };
@@ -97,7 +99,7 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2027-01-01-platform-connectors-v1',
+  version: '2027-01-01-platform-connectors-v2',
   features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang', 'momo', 'moplus'],
   timestamp: new Date().toISOString(),
 }));
@@ -2415,36 +2417,49 @@ app.get('/api/moplus/status', async (c) => {
   return c.json({ ok: true, ...moplusConfigStatus(c.env) });
 });
 
+app.post('/api/moplus/sync', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const body = await c.req.json().catch(() => ({}));
+  const result = await syncMoplusShops(c.env, ordersDb(c.env), {
+    shopId: body && body.shopId,
+  });
+  const status = result.status || 503;
+  return c.json({ ok: false, ...result }, status);
+});
+
 app.post('/api/moplus/notifications', async (c) => {
+  const status = moplusConfigStatus(c.env);
+  if (!status.shopCount) {
+    return c.json({ error: status.error || 'MOPLUS_SHOPS 尚未設定' }, 503);
+  }
+  return c.json({ error: '請改用 /api/moplus/notifications/:shopId，才能分辨是哪一家店' }, 400);
+});
+
+app.post('/api/moplus/notifications/:shopId', async (c) => {
   const provided = c.req.header('X-Moplus-Webhook-Secret')
     || String(c.req.header('Authorization') || '').replace(/^Bearer\s+/i, '');
-  const auth = verifyMoplusWebhook(c.env, provided);
+  const auth = verifyMoplusWebhook(c.env, c.req.param('shopId'), provided);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
 
   const raw = await c.req.text();
   const digest = await sha256Hex(raw);
-  const db = ordersDb(c.env);
-  if (db) {
-    const now = new Date().toISOString();
-    await db.prepare(`
-      INSERT INTO platform_order_sync_log (
-        platform, source, started_at, finished_at, order_count, upserted, failed, unmatched_items, error, actor
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(
-      'moplus',
-      'webhook',
-      now,
-      now,
-      0,
-      0,
-      0,
-      0,
-      `已收到通知，規格尚未接入，未寫入訂單；bytes=${raw.length}; sha256=${digest}`,
-      'moplus-webhook',
-    ).run();
-  }
-  // TODO: 規格到位後驗證 mo+ 通知內容，再轉成 platform_orders。目前只記錄雜湊，不保存原文。
-  return c.json({ ok: true, accepted: true, stored: false, reason: 'mo+ API 規格尚未接入' });
+  await writeConnectorSyncLog(ordersDb(c.env), {
+    platform: 'moplus',
+    source: 'webhook',
+    error: `已收到 ${auth.shop.shopName || auth.shop.shopId} 通知，規格尚未接入，未寫入訂單；shopId=${auth.shop.shopId}; bytes=${raw.length}; sha256=${digest}`,
+    actor: auth.shop.shopId,
+  });
+  // TODO: 規格到位後驗證 mo+ 通知內容，再轉成 platform_orders，並寫入 shopId / shopName。目前只記錄雜湊，不保存原文。
+  return c.json({
+    ok: true,
+    accepted: true,
+    stored: false,
+    shopId: auth.shop.shopId,
+    shopName: auth.shop.shopName,
+    reason: 'mo+ API 規格尚未接入',
+  });
 });
 
 

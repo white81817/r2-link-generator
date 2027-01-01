@@ -7,11 +7,15 @@ import {
   defaultCoupangSyncRange,
   listAllCoupangOrders,
 } from '../worker-api/src/lib/coupang.js';
-import { mapCoupangOrdersheet, runCoupangCron, syncCoupangOrders } from '../worker-api/src/lib/coupang-sync.js';
+import { mapCoupangOrdersheet, mergeCoupangShipments, runCoupangCron, syncCoupangOrders } from '../worker-api/src/lib/coupang-sync.js';
 import {
   momoConfigStatus,
+  momoOtpLast3,
   moplusConfigStatus,
   momoConnector,
+  moplusConnector,
+  syncMoplusShops,
+  tagMoplusOrder,
   verifyMoplusWebhook,
 } from '../worker-api/src/lib/connectors.js';
 import { buildLookupFromItems, matchOrderItems } from '../worker-api/src/lib/platform-orders.js';
@@ -197,26 +201,143 @@ test('酷澎金鑰未齊時 cron 直接略過', async () => {
   assert.equal(called, false);
 });
 
-test('momo 與 mo+ 在規格接入前維持停用', async () => {
-  const momo = momoConfigStatus({
+test('同一 orderId 的多張出貨單會合併，不會互相覆蓋', () => {
+  const first = fixture.data[0];
+  const second = {
+    ...first,
+    shipmentBoxId: '642538970000000002',
+    invoiceNumber: 'TRACK-2',
+    orderItems: [{
+      ...first.orderItems[0],
+      sequenceNo: '001',
+      vendorItemId: 3242596359,
+      vendorItemName: '收納箱, 白色',
+      shippingCount: 1,
+      orderPrice: { currencyCode: 'TWD', units: 199, nanos: 0 },
+    }],
+  };
+  const merged = mergeCoupangShipments([first, second]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].orderItems.length, first.orderItems.length + 1);
+  const order = mapCoupangOrdersheet(merged[0], { vendorId: 'A00012345' });
+  assert.equal(order.platformOrderNo, String(first.orderId));
+  assert.equal(order.items.length, first.orderItems.length + 1);
+  assert.match(order.sourceOrderNo, /642538970000000001/);
+  assert.match(order.sourceOrderNo, /642538970000000002/);
+  assert.deepEqual(order.extra.shipmentBoxIds, ['642538970000000001', '642538970000000002']);
+});
+
+test('酷澎分頁超過上限時同步不算成功', async () => {
+  let calls = 0;
+  const result = await listAllCoupangOrders(coupangEnv, {
+    createdAtFrom: '2027-01-01+08:00',
+    createdAtTo: '2027-01-02+08:00',
+    status: 'INSTRUCT',
+  }, async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 200, data: [{ orderId: calls }], nextToken: 'more' }), { status: 200 });
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.truncated, true);
+  assert.equal(result.pages, 40);
+  assert.equal(calls, 40);
+  assert.match(result.error, /未完成/);
+});
+
+test('momo 可用完整 OTP 序號，後三碼只在程式內取出', () => {
+  assert.equal(momoOtpLast3({ MOMO_OTP_SERIAL: 'AB12 345678' }), '678');
+  assert.equal(momoOtpLast3({ MOMO_OTP_SERIAL: '999111', MOMO_OTP_LAST3: '222' }), '222');
+  const fromSerial = momoConfigStatus({
     MOMO_SUPPLIER_NO: '1',
     MOMO_ACCOUNT: 'a',
     MOMO_PASSWORD: 'p',
-    MOMO_OTP_LAST3: '123',
+    MOMO_OTP_SERIAL: 'SERIAL-678',
     RELAY_TOKEN: 'r',
   });
-  assert.equal(momo.enabled, false);
-  assert.equal(momo.configured, true);
-  assert.equal(momo.specReady, false);
-  const fetched = await momoConnector.fetchOrders();
-  assert.equal(fetched.disabled, true);
-  const moplus = moplusConfigStatus({ MOPLUS_API_TOKEN: 't', RELAY_TOKEN: 'r' });
-  assert.equal(moplus.enabled, false);
-  assert.equal(moplus.webhookConfigured, false);
+  assert.equal(fromSerial.configured, true);
+  assert.equal(fromSerial.otpSource, 'MOMO_OTP_SERIAL');
+  assert.equal(fromSerial.enabled, false);
+  assert.equal(JSON.stringify(fromSerial).includes('678'), false);
+  const missing = momoConfigStatus({
+    MOMO_SUPPLIER_NO: '1',
+    MOMO_ACCOUNT: 'a',
+    MOMO_PASSWORD: 'p',
+    RELAY_TOKEN: 'r',
+  });
+  assert.equal(missing.configured, false);
+  assert.ok(missing.missing.includes('MOMO_OTP_SERIAL'));
 });
 
-test('mo+ 通知必須帶正確 webhook 密鑰', () => {
-  assert.equal(verifyMoplusWebhook({}, 'x').status, 503);
-  assert.equal(verifyMoplusWebhook({ MOPLUS_WEBHOOK_SECRET: 'secret-1' }, 'nope').status, 401);
-  assert.equal(verifyMoplusWebhook({ MOPLUS_WEBHOOK_SECRET: 'secret-1' }, 'secret-1').ok, true);
+test('mo+ 兩家店各自有狀態，且狀態不回傳密鑰', async () => {
+  const env = {
+    RELAY_TOKEN: 'r',
+    MOPLUS_SHOPS: JSON.stringify([
+      { shopId: 'shop-a', shopName: '店A', token: 'token-a', webhookSecret: 'hook-a' },
+      { shopId: 'shop-b', shopName: '店B', token: 'token-b', webhookSecret: 'hook-b' },
+    ]),
+  };
+  const status = moplusConfigStatus(env);
+  assert.equal(status.enabled, false);
+  assert.equal(status.configured, true);
+  assert.equal(status.shopCount, 2);
+  assert.equal(status.shops[0].shopId, 'shop-a');
+  assert.equal(status.shops[1].shopName, '店B');
+  const dumped = JSON.stringify(status);
+  assert.equal(dumped.includes('token-a'), false);
+  assert.equal(dumped.includes('hook-b'), false);
+  const empty = moplusConfigStatus({});
+  assert.equal(empty.configured, false);
+  assert.ok(empty.missing.includes('MOPLUS_SHOPS'));
+  const fetched = await moplusConnector.fetchOrders();
+  assert.equal(fetched.disabled, true);
+});
+
+test('mo+ 訂單會標上 shopId 與 shopName', () => {
+  const order = tagMoplusOrder({ platformOrderNo: 'MP1', items: [] }, { shopId: 'shop-a', shopName: '店A' });
+  assert.equal(order.platform, 'moplus');
+  assert.equal(order.shopId, 'shop-a');
+  assert.equal(order.shopName, '店A');
+});
+
+test('mo+ 同步會依店家各寫一筆 sync log', async () => {
+  const logs = [];
+  const db = {
+    prepare() {
+      return {
+        bind(...args) {
+          return { async run() { logs.push(args); } };
+        },
+      };
+    },
+  };
+  const env = {
+    RELAY_TOKEN: 'r',
+    MOPLUS_SHOPS: JSON.stringify([
+      { shopId: 'shop-a', shopName: '店A', token: 'token-a', webhookSecret: 'hook-a' },
+      { shopId: 'shop-b', shopName: '店B', token: 'token-b', webhookSecret: 'hook-b' },
+    ]),
+  };
+  const result = await syncMoplusShops(env, db, {});
+  assert.equal(result.disabled, true);
+  assert.equal(result.results.length, 2);
+  assert.equal(logs.length, 2);
+  assert.equal(logs[0][9], 'shop-a');
+  assert.equal(logs[1][9], 'shop-b');
+  assert.match(logs[0][8], /shopId=shop-a/);
+});
+
+test('mo+ 通知靠路徑與各店密鑰分辨店家', () => {
+  const env = {
+    MOPLUS_SHOPS: JSON.stringify([
+      { shopId: 'shop-a', shopName: '店A', token: 'token-a', webhookSecret: 'hook-a' },
+      { shopId: 'shop-b', shopName: '店B', token: 'token-b', webhookSecret: 'hook-b' },
+    ]),
+  };
+  assert.equal(verifyMoplusWebhook({}, 'shop-a', 'hook-a').status, 503);
+  assert.equal(verifyMoplusWebhook(env, 'shop-a', 'hook-b').status, 401);
+  assert.equal(verifyMoplusWebhook(env, 'missing', 'hook-a').status, 404);
+  const ok = verifyMoplusWebhook(env, 'shop-b', 'hook-b');
+  assert.equal(ok.ok, true);
+  assert.equal(ok.shop.shopId, 'shop-b');
+  assert.equal(ok.shop.shopName, '店B');
 });

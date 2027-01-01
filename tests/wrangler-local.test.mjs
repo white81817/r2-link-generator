@@ -40,7 +40,7 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health drafts version', health.data.version === '2027-01-01-platform-connectors-v1', health.data.version);
+check('health drafts version', health.data.version === '2027-01-01-platform-connectors-v2', health.data.version);
 check('health 含 dev-drafts', Array.isArray(health.data.features) && health.data.features.includes('dev-drafts'), JSON.stringify(health.data.features));
 check('health 含 platform-orders', Array.isArray(health.data.features) && health.data.features.includes('platform-orders'), JSON.stringify(health.data.features));
 
@@ -297,8 +297,10 @@ const moplusStatus = await req('/api/moplus/status', { token: ADMIN });
 check('mo+ 狀態維持停用', moplusStatus.ok && moplusStatus.data.enabled === false && moplusStatus.data.specReady === false, JSON.stringify(moplusStatus.data));
 const momoReviewer = await req('/api/momo/status', { token: REVIEWER });
 check('審核帳號不能看 momo 狀態', momoReviewer.status === 401, String(momoReviewer.status));
-const moplusHook = await req('/api/moplus/notifications', { method: 'POST', body: { order: 'x' } });
-check('未設 webhook 密鑰時 mo+ 通知停用', moplusHook.status === 503, String(moplusHook.status));
+const moplusSync = await req('/api/moplus/sync', { method: 'POST', token: ADMIN, body: {} });
+check('未設店家時 mo+ 同步停用', moplusSync.status === 503 && moplusSync.data.enabled === false, JSON.stringify(moplusSync.data));
+const moplusHook = await req('/api/moplus/notifications/shop-a', { method: 'POST', body: { order: 'x' } });
+check('未設店家時 mo+ 通知停用', moplusHook.status === 503, String(moplusHook.status));
 
 const upsertAgain = await req('/api/platform-orders/import', {
   method: 'POST', token: ADMIN,

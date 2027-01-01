@@ -159,7 +159,18 @@ export async function listAllCoupangOrders(env, query, fetchImpl) {
     nextToken = payload.nextToken ? String(payload.nextToken) : '';
     pages += 1;
   } while (nextToken && pages < maxPages);
-  return { ok: true, status: 200, sheets, pages, truncated: Boolean(nextToken) };
+  if (nextToken) {
+    return {
+      ok: false,
+      status: 502,
+      sheets,
+      pages,
+      truncated: true,
+      nextToken,
+      error: `酷澎訂單超過 ${maxPages} 頁，同步未完成，請縮小日期範圍後重試`,
+    };
+  }
+  return { ok: true, status: 200, sheets, pages, truncated: false };
 }
 
 export async function listCoupangProducts(env, query, fetchImpl) {
