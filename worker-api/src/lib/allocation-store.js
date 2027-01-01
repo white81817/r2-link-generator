@@ -1,11 +1,13 @@
 // 配貨設定與最近一次結果存在 D1。若 migration 尚未套用，第一次使用時建立資料表。
 
+import { runD1Batch } from './d1-batch.js';
 import { loadProductItems, orderRowToJson } from './platform-orders.js';
 import {
   STOCK_SOURCE,
   allocateOrders,
   defaultSettings,
   normalizeSettings,
+  orderNeedsShipping,
 } from './allocation.js';
 import {
   applyAllocationResults,
@@ -71,11 +73,19 @@ const SCHEMA_STATEMENTS = [
   )`,
 ];
 
+let allocationSchemaReady = false;
+
 export async function ensureAllocationSchema(db) {
-  for (const sql of SCHEMA_STATEMENTS) {
-    await db.prepare(sql).run();
-  }
+  if (allocationSchemaReady) return;
+  await runD1Batch(db, SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
   await ensureProcessingSchema(db);
+  await runD1Batch(db, [
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_order_processing_sequence ON order_processing (sequence)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_order_processing_status_seq ON order_processing (process_status, sequence)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_platform_orders_platform_time ON platform_orders (platform, order_time)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_order_reservations_sku ON order_reservations (sku_key)'),
+  ]);
+  allocationSchemaReady = true;
 }
 
 function parseJson(raw, fallback) {
@@ -122,26 +132,62 @@ export async function saveAllocationSettings(db, raw, actor) {
   return { ...settings, updatedAt: now, updatedBy: String(actor || '').slice(0, 40) };
 }
 
-async function loadOrdersWithItems(db) {
+const COMBO_CODE_RE = /^BD[01]S\d{6}$/;
+const COMBO_FETCH_CHUNK = 20;
+let comboCache = { raw: null, byId: new Map() };
+
+async function loadOrdersWithItems(db, lockedIds) {
   const orderRows = await db.prepare('SELECT * FROM platform_orders').all();
   const orders = (orderRows.results || []).map(orderRowToJson);
-  const itemsByOrderId = await loadOrderItemsMap(db);
+  const needed = [];
+  for (const order of orders) {
+    if (lockedIds.has(order.id) || orderNeedsShipping(order)) needed.push(order.id);
+  }
+  const itemsByOrderId = await loadOrderItemsMap(db, needed);
   return { orders, itemsByOrderId };
 }
 
-async function loadCombos(env) {
-  const listRaw = await env.CACHE.get('combo:list');
-  const list = listRaw ? JSON.parse(listRaw) : [];
-  const combos = [];
-  for (const row of list) {
-    const id = row && row.id;
-    if (!id) continue;
-    const raw = await env.CACHE.get(`combo:${id}`);
-    if (!raw) {
-      combos.push({ id, members: [] });
-      continue;
+function comboIdsNeeded(itemsByOrderId) {
+  const ids = new Set();
+  for (const items of Object.values(itemsByOrderId || {})) {
+    for (const item of items || []) {
+      const barcode = String(item.matchedBarcode || item.barcode || '').trim().toUpperCase();
+      const code = String(item.matchedCode || item.productCode || '').trim().toUpperCase();
+      if (COMBO_CODE_RE.test(barcode)) ids.add(barcode);
+      if (COMBO_CODE_RE.test(code)) ids.add(code);
     }
-    try { combos.push(JSON.parse(raw)); } catch { combos.push({ id, members: [] }); }
+  }
+  return ids;
+}
+
+async function loadCombos(env, neededIds) {
+  const listRaw = await env.CACHE.get('combo:list');
+  if (comboCache.raw !== listRaw) comboCache = { raw: listRaw, byId: new Map() };
+  const list = listRaw ? JSON.parse(listRaw) : [];
+  const known = new Map();
+  for (const row of list) {
+    const rawId = String(row && row.id || '').trim();
+    if (rawId) known.set(rawId.toUpperCase(), rawId);
+  }
+  const want = [...(neededIds || [])].filter((id) => known.has(id) && !comboCache.byId.has(id));
+
+  for (let i = 0; i < want.length; i += COMBO_FETCH_CHUNK) {
+    const slice = want.slice(i, i + COMBO_FETCH_CHUNK);
+    const part = await Promise.all(slice.map(async (id) => {
+      const raw = await env.CACHE.get(`combo:${known.get(id)}`);
+      if (!raw) return { id, members: [] };
+      try { return JSON.parse(raw); } catch { return { id, members: [] }; }
+    }));
+    for (const combo of part) {
+      const id = String(combo && (combo.id || combo.code) || '').toUpperCase();
+      if (id) comboCache.byId.set(id, combo);
+    }
+  }
+
+  const combos = [];
+  for (const id of neededIds || []) {
+    if (comboCache.byId.has(id)) combos.push(comboCache.byId.get(id));
+    else combos.push({ id, members: [] });
   }
   return combos;
 }
@@ -156,9 +202,10 @@ export async function runAllocation(env, db, { actor } = {}) {
   await syncProcessingFromPlatform(db, who);
   const settings = await loadAllocationSettings(db);
   const stockItems = await loadProductItems(env);
-  const combos = await loadCombos(env);
-  const { orders, itemsByOrderId } = await loadOrdersWithItems(db);
   const lockedOrders = await loadLockedOrders(db);
+  const lockedIds = new Set(lockedOrders.map((row) => row.orderId));
+  const { orders, itemsByOrderId } = await loadOrdersWithItems(db, lockedIds);
+  const combos = await loadCombos(env, comboIdsNeeded(itemsByOrderId));
   const computed = allocateOrders({ orders, itemsByOrderId, stockItems, settings, lockedOrders, combos });
   await applyAllocationResults(db, computed.orders, who);
   const runId = newRunId();
@@ -185,37 +232,51 @@ export async function runAllocation(env, db, { actor } = {}) {
     actor: who,
     stockSource: STOCK_SOURCE,
     lockedCount: lockedOrders.length,
-    ...computed,
+    settings: computed.settings,
+    stockMeta: computed.stockMeta,
+    summary: computed.summary,
+    orderCount: (computed.orders || []).length,
   };
 }
 
-export async function loadLatestAllocation(db) {
+function pageParams(query = {}) {
+  const page = Math.max(1, Number(query.page) || 1);
+  const pageSize = Math.min(100, Math.max(1, Number(query.pageSize) || 50));
+  return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
+export async function loadLatestAllocation(db, query = {}) {
   await ensureAllocationSchema(db);
   await syncProcessingFromPlatform(db, 'system');
   const run = await db.prepare('SELECT * FROM allocation_runs ORDER BY id DESC LIMIT 1').first();
   const settings = await loadAllocationSettings(db);
   const picking = await pickingForOrders(db);
-  if (!run) {
-    return {
-      ok: true,
-      runId: null,
-      ranAt: null,
-      stockSource: STOCK_SOURCE,
-      settings,
-      summary: { considered: 0, shippable: 0, shortage: 0, unmatched: 0, excluded: 0, reservedSkuCount: 0, reservedQty: 0 },
-      orders: [],
-      reserved: [],
-      picking,
-      stockMeta: { itemCount: 0, missingUsaleStock: 0 },
-    };
-  }
+  const { page, pageSize, offset } = pageParams(query);
+  const where = [];
+  const binds = [];
+  const platform = String(query.platform || '').trim().toLowerCase();
+  const shop = String(query.shop || '').trim();
+  if (platform) { where.push('o.platform = ?'); binds.push(platform); }
+  if (shop) { where.push('(o.shop_id = ? OR o.shop_name = ?)'); binds.push(shop, shop); }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-  const orderRows = await db.prepare(`
-    SELECT o.*, p.process_status, p.sequence, p.shortages_json, p.lines_json
+  const totalRow = await db.prepare(`
+    SELECT COUNT(*) AS n
     FROM platform_orders o
     LEFT JOIN order_processing p ON p.order_id = o.id
+    ${whereSql}
+  `).bind(...binds).first();
+  const total = totalRow ? Number(totalRow.n) || 0 : 0;
+
+  const orderRows = await db.prepare(`
+    SELECT o.id, o.platform, o.shop_id, o.shop_name, o.platform_order_no, o.order_time,
+           o.status, o.ship_status, p.process_status, p.sequence, p.shortages_json, p.lines_json
+    FROM platform_orders o
+    LEFT JOIN order_processing p ON p.order_id = o.id
+    ${whereSql}
     ORDER BY CASE WHEN p.sequence IS NULL THEN 1 ELSE 0 END, p.sequence ASC, o.order_time ASC, o.id ASC
-  `).all();
+    LIMIT ? OFFSET ?
+  `).bind(...binds, pageSize, offset).all();
 
   const orders = (orderRows.results || []).map((row) => ({
     orderId: row.id,
@@ -234,18 +295,22 @@ export async function loadLatestAllocation(db) {
     lines: parseJson(row.lines_json, []),
   }));
 
+  const emptySummary = { considered: 0, shippable: 0, shortage: 0, unmatched: 0, excluded: 0, reservedSkuCount: 0, reservedQty: 0 };
   return {
     ok: true,
-    runId: run.run_id,
-    ranAt: run.ran_at,
-    actor: run.actor,
+    runId: run ? run.run_id : null,
+    ranAt: run ? run.ran_at : null,
+    actor: run ? run.actor : '',
     stockSource: STOCK_SOURCE,
     settings,
-    summary: parseJson(run.summary_json, {}),
-    stockMeta: parseJson(run.stock_meta_json, {}),
+    summary: run ? parseJson(run.summary_json, emptySummary) : emptySummary,
+    stockMeta: run ? parseJson(run.stock_meta_json, { itemCount: 0, missingUsaleStock: 0 }) : { itemCount: 0, missingUsaleStock: 0 },
     orders,
     reserved: picking,
     picking,
+    page,
+    pageSize,
+    total,
   };
 }
 

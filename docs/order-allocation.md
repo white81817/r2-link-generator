@@ -44,5 +44,8 @@
 1. `0001_platform_orders.sql`（正式庫已套用）
 2. `0002_order_allocation.sql`
 3. `0003_order_processing.sql`
+4. `0004_allocation_indexes.sql`
 
 組合品沒有新增 D1 資料表。程式第一次使用時也會建立配貨與處理狀態資料表。
+
+配貨只評估尚未出貨、也尚未取消的訂單。處理狀態同步與預留寫入改走 D1 batch。`GET /api/allocation/latest` 預設每頁 50 筆，可用 `page`、`pageSize`、`platform`、`shop`。
