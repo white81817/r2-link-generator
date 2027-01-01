@@ -14,7 +14,38 @@ export const RESULT_SHIPPABLE = '可出貨';
 export const RESULT_SHORTAGE = '缺貨';
 export const RESULT_UNMATCHED = '待比對';
 
-const EXCLUDE_STATUS_RE = /取消|cancel|已出貨|已完成|完成出貨|completed|shipped|delivered|配送中|運送中|delivering|to_confirm_receive|final_delivery|\bdeparture\b|none_tracking|已送達|退貨|returned|關閉|closed/i;
+export const PROCESS_PENDING = '待配貨';
+export const PROCESS_SHIPPABLE = '可出貨';
+export const PROCESS_SHORTAGE = '缺貨';
+export const PROCESS_UNMATCHED = '待比對';
+export const PROCESS_PICKING = '揀貨中';
+export const PROCESS_PACKED = '已包裝待出貨';
+export const PROCESS_SHIPPED = '已出貨';
+export const PROCESS_HOLD = '暫停處理';
+export const PROCESS_CANCELLED = '已取消';
+
+export const PROCESS_STATUSES = [
+  PROCESS_PENDING, PROCESS_SHIPPABLE, PROCESS_SHORTAGE, PROCESS_UNMATCHED,
+  PROCESS_PICKING, PROCESS_PACKED, PROCESS_SHIPPED, PROCESS_HOLD, PROCESS_CANCELLED,
+];
+
+export const LOCKED_PROCESS_STATUSES = new Set([
+  PROCESS_SHIPPABLE, PROCESS_PICKING, PROCESS_PACKED,
+]);
+
+export const REALLOC_PROCESS_STATUSES = new Set([
+  PROCESS_PENDING, PROCESS_SHORTAGE, PROCESS_UNMATCHED,
+]);
+
+const MANUAL_TRANSITIONS = {
+  [PROCESS_SHIPPABLE]: [PROCESS_PICKING, PROCESS_HOLD],
+  [PROCESS_PICKING]: [PROCESS_PACKED, PROCESS_HOLD],
+  [PROCESS_PACKED]: [PROCESS_SHIPPED, PROCESS_HOLD],
+  [PROCESS_PENDING]: [PROCESS_HOLD],
+  [PROCESS_SHORTAGE]: [PROCESS_HOLD],
+  [PROCESS_UNMATCHED]: [PROCESS_HOLD],
+  [PROCESS_HOLD]: [PROCESS_PENDING, PROCESS_SHIPPABLE, PROCESS_PICKING, PROCESS_PACKED, PROCESS_SHORTAGE, PROCESS_UNMATCHED],
+};
 
 function str(v) {
   if (v === undefined || v === null) return '';
@@ -79,10 +110,49 @@ export function normalizeSettings(raw) {
   };
 }
 
+function statusText(order) {
+  return `${str(order && order.status)} ${str(order && (order.shipStatus || order.ship_status))}`.trim();
+}
+
+function hasToken(text, token) {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^A-Za-z0-9_])${escaped}([^A-Za-z0-9_]|$)`, 'i').test(text);
+}
+
+export function platformLifecycle(order) {
+  const text = statusText(order);
+  if (!text) return 'open';
+  if (/取消/.test(text) || hasToken(text, 'cancelled') || hasToken(text, 'canceled') || hasToken(text, 'in_cancel') || hasToken(text, 'cancel')) {
+    return 'cancelled';
+  }
+  if (
+    /已出貨|已完成|已送達|配送中|運送中/.test(text)
+    || /(^|[\s])完成([\s]|$)/.test(text)
+    || hasToken(text, 'completed')
+    || hasToken(text, 'delivered')
+    || hasToken(text, 'delivering')
+    || hasToken(text, 'shipped')
+    || hasToken(text, 'to_confirm_receive')
+    || hasToken(text, 'final_delivery')
+    || hasToken(text, 'departure')
+    || hasToken(text, 'none_tracking')
+  ) {
+    return 'shipped';
+  }
+  return 'open';
+}
+
 export function orderNeedsShipping(order) {
-  const text = `${str(order && order.status)} ${str(order && order.shipStatus)}`.trim();
-  if (!text) return true;
-  return !EXCLUDE_STATUS_RE.test(text);
+  return platformLifecycle(order) === 'open';
+}
+
+export function canTransitionProcess(from, to) {
+  const allowed = MANUAL_TRANSITIONS[from] || [];
+  return allowed.includes(to);
+}
+
+export function processStatusHoldsStock(status) {
+  return LOCKED_PROCESS_STATUSES.has(status) || status === PROCESS_HOLD;
 }
 
 export function skuKeyFromMatched(item) {
@@ -195,7 +265,7 @@ function aggregateDemand(items, catalog) {
   return demand;
 }
 
-export function allocateOrders({ orders, itemsByOrderId, stockItems, settings }) {
+export function allocateOrders({ orders, itemsByOrderId, stockItems, settings, lockedOrders }) {
   const normalized = normalizeSettings(settings);
   const catalog = buildStockCatalog(stockItems);
   const available = new Map();
@@ -221,11 +291,45 @@ export function allocateOrders({ orders, itemsByOrderId, stockItems, settings })
     });
   }
 
-  const considered = (orders || []).filter(orderNeedsShipping);
+  const lockedIds = new Set();
+  let sequence = 0;
+  for (const locked of lockedOrders || []) {
+    lockedIds.add(locked.orderId || locked.id);
+    sequence = Math.max(sequence, Number(locked.sequence) || 0);
+    for (const line of locked.lines || []) {
+      const skuKey = line.skuKey || skuKeyFromMatched(line);
+      const qty = Math.max(0, intQty(line.qty));
+      if (!skuKey || qty <= 0) continue;
+      const rec = lookupStock(catalog, skuKey);
+      const key = rec ? rec.skuKey : skuKey;
+      const next = (available.has(key) ? available.get(key) : 0) - qty;
+      available.set(key, next);
+      const meta = stockMeta.get(key);
+      if (meta) {
+        meta.reservedQty += qty;
+        meta.remainingQty = next;
+      } else {
+        stockMeta.set(key, {
+          skuKey: key,
+          barcode: line.barcode || '',
+          code: line.code || '',
+          name: line.name || '',
+          style: line.style || '',
+          size: line.size || '',
+          stockQty: 0,
+          safetyQty: safetyForSku(key, line, normalized),
+          availableQty: 0,
+          reservedQty: qty,
+          remainingQty: next,
+        });
+      }
+    }
+  }
+
+  const considered = (orders || []).filter((order) => orderNeedsShipping(order) && !lockedIds.has(order.id));
   considered.sort((a, b) => compareOrdersForAllocation(a, b, normalized));
 
   const results = [];
-  let sequence = 0;
 
   for (const order of considered) {
     const items = (itemsByOrderId && (itemsByOrderId[order.id] || itemsByOrderId[String(order.id)])) || order.items || [];
@@ -346,7 +450,8 @@ export function allocateOrders({ orders, itemsByOrderId, stockItems, settings })
     shippable: results.filter((r) => r.result === RESULT_SHIPPABLE).length,
     shortage: results.filter((r) => r.result === RESULT_SHORTAGE).length,
     unmatched: results.filter((r) => r.result === RESULT_UNMATCHED).length,
-    excluded: (orders || []).length - considered.length,
+    excluded: (orders || []).length - considered.length - lockedIds.size,
+    locked: lockedIds.size,
     reservedSkuCount: reserved.length,
     reservedQty: reserved.reduce((sum, row) => sum + row.reservedQty, 0),
   };

@@ -28,11 +28,12 @@ const footer = await page.locator('.site-footer').innerText();
 check('首頁有系統介紹與隱私政策連結', /系統介紹/.test(footer) && /隱私政策/.test(footer), footer);
 await page.evaluate(() => switchTab('porders'));
 const porderVisible = await page.locator('#tab-porders').isVisible();
-check('平台訂單分頁可開啟', porderVisible);
-await page.evaluate(() => switchTab('alloc'));
-const allocVisible = await page.locator('#tab-alloc').isVisible();
-const allocTitle = await page.locator('#tab-alloc h1').innerText();
-check('配貨出貨分頁可開啟', allocVisible && /配貨出貨/.test(allocTitle), allocTitle);
+const porderTitle = await page.locator('#tab-porders h1').innerText();
+check('訂單分頁可開啟', porderVisible && /訂單/.test(porderTitle), porderTitle);
+await page.goto('http://127.0.0.1:8080/index.html?tab=alloc', { waitUntil: 'domcontentloaded' });
+const redirected = await page.locator('#tab-porders').isVisible();
+const allocGone = await page.locator('#tab-alloc').count();
+check('舊的配貨分頁會轉到訂單頁', redirected && allocGone === 0, String(allocGone));
 await page.evaluate(() => switchTab('product'));
 
 const parsed = await page.evaluate(() => parseVendorCode('規格\nhttps://detial.1688.com/offer/933370072634.html'));

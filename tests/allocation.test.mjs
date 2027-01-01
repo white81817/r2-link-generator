@@ -163,6 +163,8 @@ test('取消、取消中、已出貨、完成的訂單不進入配貨', () => {
   assert.equal(orderNeedsShipping({ status: '已取消' }), false);
   assert.equal(orderNeedsShipping({ status: '已出貨' }), false);
   assert.equal(orderNeedsShipping({ status: 'completed' }), false);
+  assert.equal(orderNeedsShipping({ status: '完成' }), false);
+  assert.equal(orderNeedsShipping({ status: 'UNSHIPPED' }), true);
   assert.equal(orderNeedsShipping({ status: '待出貨' }), true);
   assert.equal(orderNeedsShipping({ status: '新訂單' }), true);
 
@@ -199,6 +201,33 @@ test('安全庫存會先從可用量扣除', () => {
   });
   assert.equal(result.orders[0].result, RESULT_SHORTAGE);
   assert.equal(result.orders[0].shortages[0].have, 1);
+});
+
+test('已預留的可出貨訂單重跑時不會被更早的新單搶走', () => {
+  const locked = allocateOrders({
+    settings: defaultSettings(),
+    stockItems: stockItems({ BC1: { stock: 1 } }),
+    orders: [
+      order({ id: 1, platform: 'shopee', no: 'KEEP', time: '2027-01-01T10:00:00+08:00', items: [matched('BC1', 1)] }),
+    ],
+    itemsByOrderId: { 1: [matched('BC1', 1)] },
+  });
+  assert.equal(locked.orders[0].result, RESULT_SHIPPABLE);
+  const rerun = allocateOrders({
+    settings: defaultSettings(),
+    stockItems: stockItems({ BC1: { stock: 1 } }),
+    orders: [
+      order({ id: 1, platform: 'shopee', no: 'KEEP', time: '2027-01-01T10:00:00+08:00', items: [matched('BC1', 1)] }),
+      order({ id: 2, platform: 'shopee', no: 'EARLY', time: '2027-01-01T08:00:00+08:00', items: [matched('BC1', 1)] }),
+    ],
+    itemsByOrderId: {
+      1: [matched('BC1', 1)],
+      2: [matched('BC1', 1)],
+    },
+    lockedOrders: [{ orderId: 1, sequence: 1, lines: locked.orders[0].lines }],
+  });
+  assert.equal(rerun.orders.find((r) => r.platformOrderNo === 'EARLY').result, RESULT_SHORTAGE);
+  assert.equal(rerun.orders.some((r) => r.platformOrderNo === 'KEEP'), false);
 });
 
 test('同一批輸入重跑結果相同', () => {

@@ -41,6 +41,14 @@ import {
   saveAllocationSettings,
 } from './lib/allocation-store.js';
 import { filterAllocationView, STOCK_SOURCE } from './lib/allocation.js';
+import {
+  attachProcessing,
+  changeProcessStatus,
+  loadProcessingMap,
+  pickingForOrders,
+  processCounts,
+  syncProcessingFromPlatform,
+} from './lib/order-processing.js';
 
 export { ProductIndex };
 
@@ -92,7 +100,7 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2027-01-01-allocation-v1',
+  version: '2027-01-01-allocation-v2',
   features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang', 'allocation'],
   timestamp: new Date().toISOString(),
 }));
@@ -2191,6 +2199,7 @@ app.post('/api/platform-orders/import', async (c) => {
   }
 
   const finishedAt = new Date().toISOString();
+  await syncProcessingFromPlatform(db, actor || 'import');
   await db.prepare(`
     INSERT INTO platform_order_sync_log (
       platform, source, started_at, finished_at, order_count, upserted, failed, unmatched_items, error, actor
@@ -2226,6 +2235,7 @@ app.get('/api/platform-orders', async (c) => {
   const db = ordersDb(c.env);
   if (!db) return dbMissing(c);
 
+  await syncProcessingFromPlatform(db, 'system');
   const q = buildOrderListQuery({
     platform: c.req.query('platform'),
     shop: c.req.query('shop'),
@@ -2237,17 +2247,24 @@ app.get('/api/platform-orders', async (c) => {
     page: c.req.query('page'),
     pageSize: c.req.query('pageSize'),
   });
-  const countRow = await db.prepare(`SELECT COUNT(*) AS n FROM platform_orders ${q.whereSql}`).bind(...q.binds).first();
-  const list = await db.prepare(
-    `SELECT * FROM platform_orders ${q.whereSql} ORDER BY order_time DESC, id DESC LIMIT ? OFFSET ?`,
-  ).bind(...q.binds, q.pageSize, q.offset).all();
+  const sortAsc = String(c.req.query('sort') || 'asc').toLowerCase() !== 'desc';
+  const processStatus = String(c.req.query('processStatus') || '').trim();
+  const processing = await loadProcessingMap(db);
+  const allRows = await db.prepare(
+    `SELECT * FROM platform_orders ${q.whereSql} ORDER BY order_time ${sortAsc ? 'ASC' : 'DESC'}, id ${sortAsc ? 'ASC' : 'DESC'}`,
+  ).bind(...q.binds).all();
+  let merged = (allRows.results || []).map((row) => attachProcessing(orderRowToJson(row), processing.get(row.id)));
+  if (processStatus) merged = merged.filter((row) => row.processStatus === processStatus);
+  const total = merged.length;
+  const list = merged.slice(q.offset, q.offset + q.pageSize);
 
   return c.json({
     ok: true,
-    total: countRow ? countRow.n : 0,
+    total,
     page: q.page,
     pageSize: q.pageSize,
-    list: (list.results || []).map(orderRowToJson),
+    counts: await processCounts(db),
+    list,
   });
 });
 
@@ -2360,8 +2377,10 @@ app.get('/api/allocation/picking.csv', async (c) => {
   }
   const db = ordersDb(c.env);
   if (!db) return dbMissing(c);
-  const latest = await loadLatestAllocation(db);
-  const csv = pickingCsv(latest.picking || []);
+  await syncProcessingFromPlatform(db, 'system');
+  const ids = String(c.req.query('orderIds') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isFinite(n) && n > 0);
+  const picking = await pickingForOrders(db, ids);
+  const csv = pickingCsv(picking);
   return new Response(csv, {
     status: 200,
     headers: {
@@ -2369,6 +2388,39 @@ app.get('/api/allocation/picking.csv', async (c) => {
       'content-disposition': 'attachment; filename="picking-list.csv"',
     },
   });
+});
+
+app.post('/api/orders/process-status', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  let body;
+  try { body = await c.req.json(); }
+  catch { return c.json({ error: '無法解析 JSON' }, 400); }
+  const result = await changeProcessStatus(db, {
+    orderIds: body && body.orderIds,
+    status: body && body.status,
+    actor: (body && (body.actor || body.updatedBy)) || 'owner',
+    note: body && body.note,
+  });
+  if (result.error) return c.json(result, 400);
+  return c.json(result, result.ok ? 200 : 409);
+});
+
+app.get('/api/orders/process-log', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  await syncProcessingFromPlatform(db, 'system');
+  const orderId = Number(c.req.query('orderId') || 0);
+  const rows = orderId
+    ? await db.prepare('SELECT * FROM order_processing_log WHERE order_id = ? ORDER BY id DESC LIMIT 100').bind(orderId).all()
+    : await db.prepare('SELECT * FROM order_processing_log ORDER BY id DESC LIMIT 100').all();
+  return c.json({ ok: true, list: rows.results || [] });
 });
 
 // ── 酷澎 Open API（金鑰未設定時停用）────────────────────────────────────────
