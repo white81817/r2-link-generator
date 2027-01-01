@@ -40,9 +40,10 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health drafts version', health.data.version === '2027-01-01-platform-connectors-v4', health.data.version);
+check('health drafts version', health.data.version === '2027-01-02-orders-alloc-v1', health.data.version);
 check('health 含 dev-drafts', Array.isArray(health.data.features) && health.data.features.includes('dev-drafts'), JSON.stringify(health.data.features));
 check('health 含 platform-orders', Array.isArray(health.data.features) && health.data.features.includes('platform-orders'), JSON.stringify(health.data.features));
+check('health 含 allocation', Array.isArray(health.data.features) && health.data.features.includes('allocation'), JSON.stringify(health.data.features));
 
 const cacheNoAuth = await req('/api/cache?key=product:list');
 check('B3 GET /api/cache 未授權', cacheNoAuth.status === 401, String(cacheNoAuth.status));
@@ -321,6 +322,110 @@ check('同一平台訂單號會更新', upsertAgain.ok && upsertAgain.data.upser
 const afterUpdate = await req('/api/platform-orders/detail?platform=shopee&orderNo=SPTEST001', { token: ADMIN });
 check('更新後狀態已改', afterUpdate.data.order && afterUpdate.data.order.status === '取消中', JSON.stringify(afterUpdate.data.order));
 check('更新後明細被取代', (afterUpdate.data.items || []).length === 1, String((afterUpdate.data.items || []).length));
+
+const allocNoAuth = await req('/api/allocation/latest');
+check('配貨結果未授權 401', allocNoAuth.status === 401, String(allocNoAuth.status));
+const allocReviewerRead = await req('/api/allocation/latest', { token: REVIEWER });
+check('審核帳號可讀配貨結果', allocReviewerRead.ok, String(allocReviewerRead.status));
+const allocReviewerRun = await req('/api/allocation/run', { method: 'POST', token: REVIEWER, body: {} });
+check('審核帳號不能重跑配貨', allocReviewerRun.status === 401, String(allocReviewerRun.status));
+const allocUserRun = await req('/api/allocation/run', { method: 'POST', token: USER, body: {} });
+check('一般通行碼不能重跑配貨', allocUserRun.status === 401, String(allocUserRun.status));
+const allocUserSettings = await req('/api/allocation/settings', {
+  method: 'PUT', token: USER, body: { globalSafetyStock: 1 },
+});
+check('一般通行碼不能改配貨設定', allocUserSettings.status === 401, String(allocUserSettings.status));
+
+await req('/api/products/sync-stock', {
+  method: 'POST', token: USER,
+  body: { items: [{ barcode: 'POBC1', stock: 1 }], updatedBy: 'tester' },
+});
+await req('/api/platform-orders/import', {
+  method: 'POST', token: ADMIN,
+  body: {
+    platform: 'shopee',
+    orders: [
+      {
+        shopName: 'SHANER', platformOrderNo: 'ALLOC-OLD', status: '待出貨',
+        orderTime: '2027-01-01T09:00:00+08:00',
+        items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+      },
+      {
+        shopName: 'SHANER', platformOrderNo: 'ALLOC-NEW', status: '新訂單',
+        orderTime: '2027-01-01T11:00:00+08:00',
+        items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+      },
+      {
+        shopName: 'SHANER', platformOrderNo: 'ALLOC-CANCEL', status: '取消中',
+        orderTime: '2027-01-01T08:00:00+08:00',
+        items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+      },
+    ],
+  },
+});
+const allocRun = await req('/api/allocation/run', { method: 'POST', token: ADMIN, body: { actor: 'tester' } });
+check('老闆可重跑配貨', allocRun.ok && allocRun.data.runId, JSON.stringify({ status: allocRun.status, runId: allocRun.data.runId, summary: allocRun.data.summary }));
+const listedAlloc = await req('/api/platform-orders?q=ALLOC&sort=asc&pageSize=50', { token: REVIEWER });
+const allocOrders = (listedAlloc.data && listedAlloc.data.list) || [];
+check('較早的待出貨單可出貨', allocOrders.some((o) => o.platformOrderNo === 'ALLOC-OLD' && o.processStatus === '可出貨'), JSON.stringify(allocOrders.map((o) => [o.platformOrderNo, o.processStatus])));
+check('庫存不足的後單標缺貨', allocOrders.some((o) => o.platformOrderNo === 'ALLOC-NEW' && o.processStatus === '缺貨'), JSON.stringify(allocOrders.map((o) => [o.platformOrderNo, o.processStatus, o.shortages])));
+check('取消中訂單變成已取消', allocOrders.some((o) => o.platformOrderNo === 'ALLOC-CANCEL' && o.processStatus === '已取消'), JSON.stringify(allocOrders.map((o) => [o.platformOrderNo, o.processStatus])));
+check('訂單列表預設由早到晚', allocOrders.length >= 2 && String(allocOrders[0].orderTime) <= String(allocOrders[allocOrders.length - 1].orderTime), JSON.stringify(allocOrders.map((o) => o.orderTime)));
+check('狀態分頁有計數', listedAlloc.data.counts && listedAlloc.data.counts['可出貨'] >= 1, JSON.stringify(listedAlloc.data.counts));
+
+const oldRow = allocOrders.find((o) => o.platformOrderNo === 'ALLOC-OLD');
+const pickMove = await req('/api/orders/process-status', {
+  method: 'POST', token: ADMIN, body: { orderIds: [oldRow.id], status: '揀貨中', actor: 'tester' },
+});
+check('可出貨可改成揀貨中', pickMove.ok, JSON.stringify(pickMove.data));
+const badMove = await req('/api/orders/process-status', {
+  method: 'POST', token: ADMIN, body: { orderIds: [oldRow.id], status: '已出貨', actor: 'tester' },
+});
+check('揀貨中不能直接改成已出貨', badMove.status === 409, JSON.stringify(badMove.data));
+const reviewerMove = await req('/api/orders/process-status', {
+  method: 'POST', token: REVIEWER, body: { orderIds: [oldRow.id], status: '已包裝待出貨' },
+});
+check('審核帳號不能改處理狀態', reviewerMove.status === 401, String(reviewerMove.status));
+
+await req('/api/platform-orders/import', {
+  method: 'POST', token: ADMIN,
+  body: {
+    platform: 'momo',
+    orders: [{
+      shopName: 'MO店', platformOrderNo: 'ALLOC-EARLY', status: '待出貨',
+      orderTime: '2027-01-01T08:00:00+08:00',
+      items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+    }],
+  },
+});
+const rerun = await req('/api/allocation/run', { method: 'POST', token: ADMIN, body: { actor: 'tester' } });
+check('重跑配貨成功', rerun.ok, JSON.stringify(rerun.data.summary));
+const afterRerun = await req('/api/platform-orders?q=ALLOC&pageSize=50', { token: ADMIN });
+const rerunRows = (afterRerun.data && afterRerun.data.list) || [];
+check('重跑不會把已揀貨訂單改掉', rerunRows.some((o) => o.platformOrderNo === 'ALLOC-OLD' && o.processStatus === '揀貨中'), JSON.stringify(rerunRows.map((o) => [o.platformOrderNo, o.processStatus])));
+check('已預留庫存不會被更早的新單搶走', rerunRows.some((o) => o.platformOrderNo === 'ALLOC-EARLY' && o.processStatus === '缺貨'), JSON.stringify(rerunRows.map((o) => [o.platformOrderNo, o.processStatus])));
+
+await req('/api/platform-orders/import', {
+  method: 'POST', token: ADMIN,
+  body: {
+    platform: 'shopee',
+    orders: [{
+      shopName: 'SHANER', platformOrderNo: 'ALLOC-OLD', status: '取消中',
+      orderTime: '2027-01-01T09:00:00+08:00',
+      items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+    }],
+  },
+});
+const afterCancel = await req('/api/platform-orders?q=ALLOC-OLD', { token: ADMIN });
+check('平台取消後內部狀態變已取消', ((afterCancel.data.list || [])[0] || {}).processStatus === '已取消', JSON.stringify(afterCancel.data.list));
+const rerunAfterCancel = await req('/api/allocation/run', { method: 'POST', token: ADMIN, body: { actor: 'tester' } });
+check('取消後重跑配貨成功', rerunAfterCancel.ok, JSON.stringify(rerunAfterCancel.data.summary));
+const afterRelease = await req('/api/platform-orders?q=ALLOC&pageSize=50', { token: ADMIN });
+const released = (afterRelease.data && afterRelease.data.list) || [];
+check('取消釋放庫存後較早的缺貨單可出貨', released.some((o) => o.platformOrderNo === 'ALLOC-EARLY' && o.processStatus === '可出貨'), JSON.stringify(released.map((o) => [o.platformOrderNo, o.processStatus])));
+const logs = await req('/api/orders/process-log?orderId=' + oldRow.id, { token: REVIEWER });
+check('狀態變更有留下紀錄', logs.ok && (logs.data.list || []).some((row) => row.to_status === '揀貨中' && row.actor === 'tester'), JSON.stringify(logs.data.list));
+check('配貨使用 USALE 可用庫存', allocRun.data.stockSource && allocRun.data.stockSource.id === 'product-items-usaleStock', JSON.stringify(allocRun.data.stockSource));
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

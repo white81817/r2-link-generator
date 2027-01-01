@@ -17,6 +17,7 @@ new_sqlite_classes = ["ProductIndex"]
 
 # 平台訂單。database_id 對應帳號 061be64b879c46136a4f12bf3792921d 的 didibox-orders。
 # 0001_platform_orders.sql 已在遠端執行，並記錄於 d1_migrations。
+# 0002_order_allocation.sql 與 0003_order_processing.sql 需在合併後手動 migrations apply；程式也會在第一次使用時建立資料表。
 # wrangler deploy 不會自動套用 D1 migration；之後若有新檔，再手動 migrations apply。
 [[d1_databases]]
 binding = "ORDERS_DB"

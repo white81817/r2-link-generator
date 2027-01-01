@@ -319,7 +319,7 @@
     <button class="tab-btn" onclick="switchTab('perf')">📊 績效儀表板</button>
     <button class="tab-btn" onclick="switchTab('po1688')">🛒 1688 採購</button>
     <button class="tab-btn" onclick="switchTab('dev-drafts')">🔬 選品／開發中</button>
-    <button class="tab-btn" onclick="switchTab('porders')">📦 平台訂單</button>
+    <button class="tab-btn" onclick="switchTab('porders')">📦 訂單</button>
   </div>
 
   <!-- ========== 連結產生器 ========== -->
@@ -578,6 +578,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       return document.body.classList.contains('reviewer-mode');
     }
     function switchTab(tab) {
+      if (tab === 'alloc') tab = 'porders';
       if (isReviewerMode() && !REVIEWER_TABS.includes(tab)) tab = 'porders';
       TAB_IDS.forEach(id => {
         document.getElementById('tab-' + id).style.display = (id === tab) ? 'block' : 'none';
@@ -599,7 +600,8 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
     document.addEventListener('DOMContentLoaded', function() {
       const params = new URLSearchParams(location.search);
       const tab = params.get('tab');
-      if (tab && TAB_IDS.includes(tab)) switchTab(tab);
+      if (tab === 'alloc') switchTab('porders');
+      else if (tab && TAB_IDS.includes(tab)) switchTab(tab);
     });
   </script>
 
@@ -9540,13 +9542,14 @@ ${co.bank?`<div class="bank">
     document.addEventListener('DOMContentLoaded', () => { initDevDraftsTab(); });
   </script>
 
-  <!-- =================== 平台訂單 Tab =================== -->
+  <!-- =================== 訂單 Tab =================== -->
   <div id="tab-porders" style="display:none" class="bg-gray-50 min-h-screen">
     <div class="max-w-7xl mx-auto px-4 py-8">
       <div class="flex items-center justify-between gap-3 mb-4">
-        <h1 class="text-2xl font-bold text-gray-800">📦 平台訂單</h1>
+        <h1 class="text-2xl font-bold text-gray-800">📦 訂單</h1>
         <span id="porderStatus" class="text-sm text-gray-500">尚未載入</span>
       </div>
+      <p class="text-sm text-gray-600 mb-4">各平台訂單列在同一頁。平台狀態只供查看；內部處理狀態另外記錄。配貨不會改平台狀態，也不會自動出貨。</p>
       <div class="bg-white rounded-lg shadow-md p-4 mb-4">
         <div class="flex flex-wrap items-end gap-2 mb-3">
           <div>
@@ -9555,36 +9558,75 @@ ${co.bank?`<div class="bank">
           </div>
           <button onclick="porderLogin()" class="bg-sky-600 text-white px-4 py-1.5 rounded text-sm hover:bg-sky-700">連線</button>
           <button onclick="loadPlatformOrders()" class="bg-gray-100 hover:bg-gray-200 px-3 py-1.5 rounded text-sm">重新整理</button>
+          <button onclick="runOrderAlloc()" class="reviewer-hide bg-emerald-600 text-white px-4 py-1.5 rounded text-sm hover:bg-emerald-700">訂單配貨</button>
+          <button onclick="downloadOrderPicking()" class="bg-teal-600 text-white px-4 py-1.5 rounded text-sm hover:bg-teal-700">匯出揀貨單 CSV</button>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <select id="porderPlatform" class="border rounded px-2 py-1 text-sm" onchange="loadPlatformOrders()">
+        <div id="porderStatusTabs" class="flex flex-wrap gap-2 mb-3"></div>
+        <div class="flex flex-wrap gap-2 mb-3">
+          <select id="porderPlatform" class="border rounded px-2 py-1 text-sm" onchange="porderPage=1;loadPlatformOrders()">
             <option value="">全部平台</option>
             <option value="shopee">蝦皮</option>
             <option value="coupang">酷澎</option>
             <option value="momo">momo</option>
+            <option value="moplus">mo+</option>
             <option value="1shop">官網</option>
             <option value="mamilove">媽咪愛</option>
           </select>
-          <input id="porderShop" class="border rounded px-2 py-1 text-sm" placeholder="店名或店號" onchange="loadPlatformOrders()">
-          <input id="porderState" class="border rounded px-2 py-1 text-sm" placeholder="狀態" onchange="loadPlatformOrders()">
-          <input id="porderFrom" type="date" class="border rounded px-2 py-1 text-sm" onchange="loadPlatformOrders()">
-          <input id="porderTo" type="date" class="border rounded px-2 py-1 text-sm" onchange="loadPlatformOrders()">
-          <label class="text-sm text-gray-600 flex items-center gap-1"><input id="porderUnmatched" type="checkbox" onchange="loadPlatformOrders()"> 只看未對應</label>
+          <input id="porderShop" class="border rounded px-2 py-1 text-sm" placeholder="店名或店號" onchange="porderPage=1;loadPlatformOrders()">
+          <input id="porderSearch" class="border rounded px-2 py-1 text-sm" placeholder="搜尋訂單號／店名" onchange="porderPage=1;loadPlatformOrders()">
+          <input id="porderFrom" type="date" class="border rounded px-2 py-1 text-sm" onchange="porderPage=1;loadPlatformOrders()">
+          <input id="porderTo" type="date" class="border rounded px-2 py-1 text-sm" onchange="porderPage=1;loadPlatformOrders()">
+          <select id="porderSort" class="border rounded px-2 py-1 text-sm" onchange="porderPage=1;loadPlatformOrders()">
+            <option value="asc">下單時間：早到晚</option>
+            <option value="desc">下單時間：晚到早</option>
+          </select>
+        </div>
+        <div class="reviewer-hide flex flex-wrap items-center gap-2">
+          <select id="porderBatchStatus" class="border rounded px-2 py-1 text-sm">
+            <option value="揀貨中">改成揀貨中</option>
+            <option value="已包裝待出貨">改成已包裝待出貨</option>
+            <option value="已出貨">改成已出貨</option>
+            <option value="暫停處理">暫停處理</option>
+            <option value="待配貨">恢復處理</option>
+          </select>
+          <button onclick="batchChangeProcessStatus()" class="bg-sky-600 text-white px-3 py-1.5 rounded text-sm hover:bg-sky-700">套用到已選訂單</button>
         </div>
       </div>
-      <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+      <div class="reviewer-hide bg-white rounded-lg shadow-md p-4 mb-4">
+        <button onclick="toggleOrderSettings()" class="text-sm text-sky-700">配貨設定</button>
+        <div id="porderSettings" class="hidden mt-3">
+          <p class="text-sm text-gray-500 mb-3">數字越小越優先。同一個數字代表並列，並列時再依下單時間由早到晚。</p>
+          <div id="allocPriorityRows" class="space-y-2 mb-3"></div>
+          <div class="mb-3">
+            <label class="block text-xs text-gray-500 mb-0.5">全部商品安全庫存</label>
+            <input id="allocGlobalSafety" type="number" min="0" class="border rounded px-2 py-1 text-sm w-28" value="0">
+          </div>
+          <div class="mb-3">
+            <label class="block text-xs text-gray-500 mb-0.5">單一品項安全庫存（一行一筆：條碼,數量）</label>
+            <textarea id="allocSkuSafety" class="border rounded px-2 py-1 text-sm w-full h-20" placeholder="4710000000001,2"></textarea>
+          </div>
+          <button onclick="saveAllocSettings()" class="bg-sky-600 text-white px-4 py-1.5 rounded text-sm hover:bg-sky-700">儲存設定</button>
+        </div>
+      </div>
+      <div class="bg-white rounded-lg shadow overflow-x-auto mb-4">
         <table class="w-full text-sm">
           <thead><tr class="bg-gray-100 text-gray-600">
+            <th class="px-3 py-2"><input type="checkbox" onchange="toggleAllOrderChecks(this.checked)"></th>
             <th class="text-left px-3 py-2">平台</th>
             <th class="text-left px-3 py-2">店</th>
             <th class="text-left px-3 py-2">訂單號</th>
-            <th class="text-left px-3 py-2">狀態</th>
+            <th class="text-left px-3 py-2">平台狀態</th>
+            <th class="text-left px-3 py-2">處理狀態</th>
             <th class="text-left px-3 py-2">下單時間</th>
             <th class="text-right px-3 py-2">金額</th>
-            <th class="text-right px-3 py-2">未對應</th>
+            <th class="text-left px-3 py-2">缺貨／比對</th>
           </tr></thead>
           <tbody id="porderRows"></tbody>
         </table>
+      </div>
+      <div class="flex gap-2 mb-4">
+        <button onclick="porderPage=Math.max(1,porderPage-1);loadPlatformOrders()" class="bg-gray-100 hover:bg-gray-200 px-3 py-1 rounded text-sm">上一頁</button>
+        <button onclick="porderPage=porderPage+1;loadPlatformOrders()" class="bg-gray-100 hover:bg-gray-200 px-3 py-1 rounded text-sm">下一頁</button>
       </div>
       <div id="porderDetail" class="bg-white rounded-lg shadow-md p-4 mb-4 hidden"></div>
       <div class="bg-white rounded-lg shadow-md p-4">
@@ -9595,14 +9637,25 @@ ${co.bank?`<div class="bank">
   </div>
   <script>
     let porderPage = 1;
+    let porderProcessTab = '';
+    let allocSettings = null;
+    const ORDER_STATUS_TABS = ['全部', '待配貨', '可出貨', '缺貨', '待比對', '揀貨中', '已包裝待出貨', '已出貨', '暫停處理', '已取消'];
+    const ALLOC_PLATFORM_LABEL = { shopee: '蝦皮', momo: 'momo', moplus: 'mo+', coupang: '酷澎', '1shop': '官網', mamilove: '媽咪愛', usale: 'USALE' };
 
     function porderToken() {
       return shareToken || (document.getElementById('porderPassword') && document.getElementById('porderPassword').value.trim()) || '';
     }
 
-    async function porderApi(path) {
+    async function porderApi(path, options) {
       const token = porderToken();
-      const res = await fetch(SHARE_API + path, { headers: { 'X-Quote-Token': token } });
+      const opt = options || {};
+      const res = await fetch(SHARE_API + path, {
+        method: opt.method || 'GET',
+        headers: { 'X-Quote-Token': token, ...(opt.body ? { 'content-type': 'application/json' } : {}) },
+        body: opt.body ? JSON.stringify(opt.body) : undefined,
+      });
+      const type = res.headers.get('content-type') || '';
+      if (type.includes('text/csv')) return { ok: res.ok, status: res.status, text: await res.text() };
       const data = await res.json().catch(() => ({}));
       return { ok: res.ok, status: res.status, data };
     }
@@ -9628,38 +9681,75 @@ ${co.bank?`<div class="bank">
       if (porderToken()) loadPlatformOrders();
     }
 
+    function renderStatusTabs(counts) {
+      const box = document.getElementById('porderStatusTabs');
+      box.innerHTML = ORDER_STATUS_TABS.map((name) => {
+        const n = name === '全部' ? (counts['全部'] || 0) : (counts[name] || 0);
+        const active = (name === '全部' && !porderProcessTab) || porderProcessTab === name;
+        return `<button class="px-3 py-1 rounded text-sm ${active ? 'bg-sky-600 text-white' : 'bg-gray-100'}" onclick="setOrderStatusTab('${name}')">${name} ${n}</button>`;
+      }).join('');
+    }
+
+    function setOrderStatusTab(name) {
+      porderProcessTab = name === '全部' ? '' : name;
+      porderPage = 1;
+      loadPlatformOrders();
+    }
+
+    function shortageText(order) {
+      if (order.processStatus === '缺貨') {
+        return (order.shortages || []).map((s) => `${s.code || s.skuKey} 不足 ${s.short}`).join('；') || '缺貨';
+      }
+      if (order.processStatus === '待比對') return '尚有未對應品項';
+      return order.unmatchedCount ? `未對應 ${order.unmatchedCount}` : '';
+    }
+
     async function loadPlatformOrders() {
       const statusEl = document.getElementById('porderStatus');
       if (!porderToken()) { statusEl.textContent = '請先輸入通行碼'; return; }
       const params = new URLSearchParams();
       const platform = document.getElementById('porderPlatform').value;
       const shop = document.getElementById('porderShop').value.trim();
-      const state = document.getElementById('porderState').value.trim();
+      const q = document.getElementById('porderSearch').value.trim();
       const from = document.getElementById('porderFrom').value;
       const to = document.getElementById('porderTo').value;
       if (platform) params.set('platform', platform);
       if (shop) params.set('shop', shop);
-      if (state) params.set('status', state);
+      if (q) params.set('q', q);
       if (from) params.set('from', from);
       if (to) params.set('to', to + 'T23:59:59');
-      if (document.getElementById('porderUnmatched').checked) params.set('unmatched', '1');
+      if (porderProcessTab) params.set('processStatus', porderProcessTab);
+      params.set('sort', document.getElementById('porderSort').value || 'asc');
       params.set('page', String(porderPage));
+      params.set('pageSize', '50');
       statusEl.textContent = '載入中…';
       const { ok, data } = await porderApi('/api/platform-orders?' + params.toString());
       if (!ok) { statusEl.textContent = data.error || '讀取失敗'; return; }
+      renderStatusTabs(data.counts || {});
       const rows = data.list || [];
       statusEl.textContent = `共 ${data.total || 0} 筆`;
       document.getElementById('porderRows').innerHTML = rows.map((o) => `
-        <tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showPlatformOrder('${escAttr(o.platform)}','${escAttr(o.platformOrderNo)}')">
-          <td class="px-3 py-2">${escHtml(o.platform || '')}</td>
+        <tr class="border-t hover:bg-gray-50">
+          <td class="px-3 py-2"><input type="checkbox" class="porder-check" value="${o.id}"></td>
+          <td class="px-3 py-2 cursor-pointer" onclick="showPlatformOrder('${escAttr(o.platform)}','${escAttr(o.platformOrderNo)}')">${escHtml(ALLOC_PLATFORM_LABEL[o.platform] || o.platform || '')}</td>
           <td class="px-3 py-2">${escHtml(o.shopName || o.shopId || '')}</td>
           <td class="px-3 py-2 font-mono">${escHtml(o.platformOrderNo || '')}</td>
           <td class="px-3 py-2">${escHtml(o.status || '')}</td>
+          <td class="px-3 py-2">${escHtml(o.processStatus || '')}</td>
           <td class="px-3 py-2">${escHtml(o.orderTime || '')}</td>
           <td class="px-3 py-2 text-right">${o.amount == null ? '' : o.amount}</td>
-          <td class="px-3 py-2 text-right ${o.unmatchedCount ? 'text-orange-600 font-semibold' : ''}">${o.unmatchedCount || 0}</td>
-        </tr>`).join('') || '<tr><td class="px-3 py-4 text-gray-400" colspan="7">沒有符合的訂單</td></tr>';
+          <td class="px-3 py-2 text-orange-700">${escHtml(shortageText(o))}</td>
+        </tr>`).join('') || '<tr><td class="px-3 py-4 text-gray-400" colspan="9">沒有符合的訂單</td></tr>';
       loadUnmatchedOrders();
+      loadAllocSettings();
+    }
+
+    function selectedOrderIds() {
+      return [...document.querySelectorAll('.porder-check:checked')].map((el) => Number(el.value));
+    }
+
+    function toggleAllOrderChecks(on) {
+      document.querySelectorAll('.porder-check').forEach((el) => { el.checked = !!on; });
     }
 
     async function showPlatformOrder(platform, orderNo) {
@@ -9668,9 +9758,11 @@ ${co.bank?`<div class="bank">
       if (!ok) { box.classList.remove('hidden'); box.textContent = data.error || '讀取明細失敗'; return; }
       const o = data.order || {};
       const items = data.items || [];
+      const logRes = await porderApi('/api/orders/process-log?orderId=' + encodeURIComponent(o.id || ''));
+      const logs = (logRes.data && logRes.data.list) || [];
       box.classList.remove('hidden');
       box.innerHTML = `<h2 class="font-semibold mb-2">${escHtml(o.platform)} ${escHtml(o.platformOrderNo)}</h2>
-        <p class="text-sm text-gray-500 mb-2">${escHtml(o.shopName || '')} · ${escHtml(o.status || '')} · ${escHtml(o.orderTime || '')}</p>
+        <p class="text-sm text-gray-500 mb-2">${escHtml(o.shopName || '')} · 平台狀態 ${escHtml(o.status || '')} · ${escHtml(o.orderTime || '')}</p>
         <table class="w-full text-sm"><thead><tr class="bg-gray-50">
           <th class="text-left px-2 py-1">品名</th><th class="text-left px-2 py-1">條碼</th><th class="text-left px-2 py-1">貨號</th>
           <th class="text-right px-2 py-1">數量</th><th class="text-left px-2 py-1">對應</th></tr></thead><tbody>
@@ -9681,7 +9773,9 @@ ${co.bank?`<div class="bank">
             <td class="px-2 py-1 text-right">${it.qty || 0}</td>
             <td class="px-2 py-1 ${it.matchStatus === 'matched' ? 'text-green-700' : 'text-orange-600'}">${escHtml(it.matchStatus === 'matched' ? ((it.matchedCode || '') + ' / ' + (it.matchVia || '')) : (it.matchReason || '未對應'))}</td>
           </tr>`).join('')}
-        </tbody></table>`;
+        </tbody></table>
+        <h3 class="font-semibold mt-3 mb-1">處理紀錄</h3>
+        ${logs.map((row) => `<div class="text-xs text-gray-600">${escHtml(row.created_at || '')} · ${escHtml(row.actor || '')} · ${escHtml(row.from_status || '（無）')} → ${escHtml(row.to_status || '')} · ${escHtml(row.note || '')}</div>`).join('') || '<div class="text-xs text-gray-400">尚無紀錄</div>'}`;
     }
 
     async function loadUnmatchedOrders() {
@@ -9693,6 +9787,112 @@ ${co.bank?`<div class="bank">
       el.innerHTML = list.length ? list.map((it) =>
         `<div class="border-b py-1">${escHtml(it.platform)} ${escHtml(it.platformOrderNo)} · ${escHtml(it.name || '')} · 條碼 ${escHtml(it.barcode || '（無）')} · 貨號 ${escHtml(it.productCode || '（無）')} · ${escHtml(it.matchReason || '')}</div>`
       ).join('') : '目前沒有未對應品項';
+    }
+
+    function toggleOrderSettings() {
+      document.getElementById('porderSettings').classList.toggle('hidden');
+    }
+
+    function renderAllocPriority(settings) {
+      const box = document.getElementById('allocPriorityRows');
+      if (!box) return;
+      const rows = ((settings && settings.platformPriority) || []).slice().sort((a, b) => a.tier - b.tier || a.platform.localeCompare(b.platform));
+      allocSettings.platformPriority = rows;
+      box.innerHTML = rows.map((row, idx) => `
+        <div class="flex items-center gap-2 text-sm">
+          <span class="w-20">${escHtml(ALLOC_PLATFORM_LABEL[row.platform] || row.platform)}</span>
+          <span class="text-gray-500">優先 ${row.tier}</span>
+          <button class="bg-gray-100 hover:bg-gray-200 px-2 py-0.5 rounded" onclick="moveAllocPriority(${idx}, -1)">上移</button>
+          <button class="bg-gray-100 hover:bg-gray-200 px-2 py-0.5 rounded" onclick="moveAllocPriority(${idx}, 1)">下移</button>
+          ${idx === 0 ? '' : `<button class="bg-gray-100 hover:bg-gray-200 px-2 py-0.5 rounded" onclick="tieAllocPriority(${idx})">與上一個並列</button>`}
+        </div>`).join('');
+    }
+
+    function moveAllocPriority(idx, dir) {
+      if (!allocSettings) return;
+      const rows = allocSettings.platformPriority.slice();
+      const next = idx + dir;
+      if (next < 0 || next >= rows.length) return;
+      const tmp = rows[idx];
+      rows[idx] = rows[next];
+      rows[next] = tmp;
+      rows.forEach((row, i) => { row.tier = i + 1; });
+      allocSettings.platformPriority = rows;
+      renderAllocPriority(allocSettings);
+    }
+
+    function tieAllocPriority(idx) {
+      if (!allocSettings || idx <= 0) return;
+      const rows = allocSettings.platformPriority.slice();
+      rows[idx].tier = rows[idx - 1].tier;
+      allocSettings.platformPriority = rows;
+      renderAllocPriority(allocSettings);
+    }
+
+    function parseSkuSafetyText(text) {
+      const out = {};
+      String(text || '').split(/\n+/).forEach((line) => {
+        const parts = line.split(/[,\s]+/).filter(Boolean);
+        if (parts.length < 2) return;
+        out[parts[0].toUpperCase()] = Number(parts[1]) || 0;
+      });
+      return out;
+    }
+
+    async function loadAllocSettings() {
+      const settingsRes = await porderApi('/api/allocation/settings');
+      if (!settingsRes.ok) return;
+      allocSettings = settingsRes.data.settings;
+      renderAllocPriority(allocSettings);
+      document.getElementById('allocGlobalSafety').value = allocSettings.globalSafetyStock || 0;
+      document.getElementById('allocSkuSafety').value = Object.entries(allocSettings.skuSafety || {}).map(([k, v]) => `${k},${v}`).join('\n');
+    }
+
+    async function saveAllocSettings() {
+      if (!allocSettings) return;
+      const body = {
+        platformPriority: allocSettings.platformPriority,
+        globalSafetyStock: Number(document.getElementById('allocGlobalSafety').value) || 0,
+        skuSafety: parseSkuSafetyText(document.getElementById('allocSkuSafety').value),
+        updatedBy: localStorage.getItem(SHARE_USER_KEY) || 'owner',
+      };
+      const { ok, data } = await porderApi('/api/allocation/settings', { method: 'PUT', body });
+      if (!ok) { alert(data.error || '儲存失敗'); return; }
+      allocSettings = data.settings;
+      alert('設定已儲存，請再按「訂單配貨」才會套用。');
+    }
+
+    async function runOrderAlloc() {
+      const statusEl = document.getElementById('porderStatus');
+      statusEl.textContent = '配貨中…';
+      const { ok, data } = await porderApi('/api/allocation/run', { method: 'POST', body: { actor: localStorage.getItem(SHARE_USER_KEY) || 'owner' } });
+      if (!ok) { statusEl.textContent = data.error || '配貨失敗'; alert(data.error || '配貨失敗'); return; }
+      await loadPlatformOrders();
+    }
+
+    async function batchChangeProcessStatus() {
+      const ids = selectedOrderIds();
+      if (!ids.length) { alert('請先勾選訂單'); return; }
+      const status = document.getElementById('porderBatchStatus').value;
+      const { ok, data } = await porderApi('/api/orders/process-status', {
+        method: 'POST',
+        body: { orderIds: ids, status, actor: localStorage.getItem(SHARE_USER_KEY) || 'owner' },
+      });
+      if (!ok) { alert((data.errors && data.errors.join('\n')) || data.error || '變更失敗'); }
+      await loadPlatformOrders();
+    }
+
+    async function downloadOrderPicking() {
+      const ids = selectedOrderIds();
+      const path = '/api/allocation/picking.csv' + (ids.length ? ('?orderIds=' + ids.join(',')) : '');
+      const { ok, text, data } = await porderApi(path);
+      if (!ok) { alert((data && data.error) || '匯出失敗'); return; }
+      const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '揀貨單.csv';
+      a.click();
+      URL.revokeObjectURL(a.href);
     }
 
     function renderReviewerStock() {
@@ -9716,6 +9916,7 @@ ${co.bank?`<div class="bank">
       </tr>`).join('') || '<tr><td class="px-3 py-3 text-gray-400" colspan="5">沒有庫存資料，請先連線</td></tr>';
     }
   </script>
+
   <footer class="site-footer">
     <a href="/about">系統介紹</a>
     <a href="/privacy">隱私政策</a>
