@@ -29,13 +29,33 @@ export async function relayProxy(env, { url, method = 'GET', headers = {}, body 
   let data;
   try { data = JSON.parse(text); } catch { data = { raw: text }; }
 
-  // relay 可能直接回傳目標 JSON，或包成 { status, body }
+  // 實測 relay 回傳 { status, headers, body }，body 是 JSON 字串。
   if (data && typeof data === 'object' && data.body !== undefined && data.status !== undefined && data.code === undefined) {
-    const inner = typeof data.body === 'string'
-      ? (() => { try { return JSON.parse(data.body); } catch { return { raw: data.body }; } })()
-      : data.body;
     const status = Number(data.status) || relayRes.status;
-    return { ok: relayRes.ok && status < 400, status, data: inner };
+    if (typeof data.body === 'string') {
+      const text = data.body;
+      try {
+        const inner = JSON.parse(text);
+        return { ok: relayRes.ok && status < 400, status, data: inner };
+      } catch {
+        return {
+          ok: false,
+          status: status || 502,
+          error: looksLikeHtml(text) ? '平台回應是 HTML，不是 JSON' : '平台回應不是 JSON',
+          data: { raw: text },
+          html: looksLikeHtml(text),
+        };
+      }
+    }
+    return { ok: relayRes.ok && status < 400, status, data: data.body };
+  }
+  if (typeof data === 'string' && looksLikeHtml(data)) {
+    return { ok: false, status: relayRes.status || 502, error: '平台回應是 HTML，不是 JSON', data: { raw: data }, html: true };
   }
   return { ok: relayRes.ok, status: relayRes.status, data };
+}
+
+export function looksLikeHtml(text) {
+  const value = String(text || '');
+  return /^\s*</.test(value) || /access denied/i.test(value) || /<html[\s>]/i.test(value);
 }

@@ -28,9 +28,9 @@ JSON: { url, method, headers, body }
 | `MOMO_OTP_SERIAL` | momo OTP 完整序號。程式只取後三碼 | 若也沒有 `MOMO_OTP_LAST3`，momo 維持未設定 |
 | `MOMO_OTP_LAST3` | 可選。若已知道後三碼，用這個覆蓋序號推導結果 | 沒設時改從 `MOMO_OTP_SERIAL` 取後三碼 |
 | `MOPLUS_API_TOKEN_1` | 第一家 mo+ 店的 JWT | 這家店不同步 |
-| `MOPLUS_SHOP_NAME_1` | 可選。第一家店名，未設時顯示「mo+ 店1」 | 使用預設店名 |
+| `MOPLUS_SHOP_NAME_1` | 可選。第一家店名。正式環境用 `ColorFan`；未設時顯示「mo+ 店1」 | 使用預設店名 |
 | `MOPLUS_API_TOKEN_2` | 第二家 mo+ 店的 JWT | 這家店不同步 |
-| `MOPLUS_SHOP_NAME_2` | 可選。第二家店名，未設時顯示「mo+ 店2」 | 使用預設店名 |
+| `MOPLUS_SHOP_NAME_2` | 可選。第二家店名。正式環境用 `SHANER`；未設時顯示「mo+ 店2」 | 使用預設店名 |
 
 `REVIEWER_PASSWORD` 仍是審核唯讀帳號，不能呼叫同步或平台狀態以外的寫入。平台狀態與同步只接受老闆通行碼 `QUOTE_ADMIN_PASSWORD`。
 
@@ -70,14 +70,15 @@ JSON: { url, method, headers, body }
 | GET | `/api/coupang/products/:sellerProductId` | 老闆，唯讀 |
 | GET | `/api/coupang/inventory/:vendorItemId` | 老闆，唯讀 |
 
-### 尚未用正式金鑰驗證的部分
+relay 實測回傳 `{ status, headers, body }`，`body` 是字串。酷澎這次經 relay 拿到的是 HTTP 200 的 HTML 頁（`Sorry! Access denied`，Akamai）。客戶端會把 HTML 或非 JSON 當成存取錯誤，不會拿去解析訂單。
 
-這次沒有正式酷澎金鑰，也沒有從白名單 IP 打過正式 API。下列項目依公開文件實作，上線後要用真實回應再對一次：
+### 尚未用正式回應驗證的部分
+
+下列項目仍依公開文件實作，酷澎 JSON 訂單回來後要再對一次：
 
 - 台灣賣場回傳的 `currencyCode` 是否為 `TWD`
 - 同一 `orderId` 若拆成多個 `shipmentBoxId`，同步會先合併品項、金額與物流單號，再寫成一筆訂單
 - 商品明細的 `barcode` 是否就是公司內部品項條碼
-- relay 實際回傳是原始 JSON 還是 `{ status, body }` 包裝
 
 CGF 訂單依文件不會出現在 Open API，需在 Wing 查看。
 
@@ -100,7 +101,9 @@ CGF 訂單依文件不會出現在 Open API，需在 Wing 查看。
 - 訂單查詢：`POST /VendorApi/OrderQuery`
 - 每頁最少 100、最多 10000。同步固定每頁 100，`pageIndex` 從 1 開始
 - 日期格式 `yyyy/MM/dd`，起迄最大區間 30 日
-- 同步預設用 `queryDateType=OrderDate`、`orderStatus=All`、`deliveryType=All`、`orderChangeAddrStatus=All`，區間為台灣今天往前共 30 日
+- 同步預設用 `queryDateType=OrderDate`、`orderStatus=All`、`deliveryType=All`、`storeDeliveryType=All`、`orderChangeAddrStatus=All`，區間為台灣今天往前共 30 日
+- `deliveryType` 為 `All` 時，正式 API 仍要求 `storeDeliveryType`。漏送會回 `查詢所有配送類型時，storeDeliveryType不可為null`
+- 回應的 `errorMessage` 只要不是空字串，這次同步就算失敗，並寫進該店 sync log
 
 查詢條件 `orderStatus` 的完整清單：
 
@@ -118,7 +121,9 @@ CGF 訂單依文件不會出現在 Open API，需在 Wing 查看。
 | `ReturnCancelled` | 取消退貨 |
 | `RecycleConfirmed` | 回收確認 |
 
-回應裡的 `itemStatus` / `shipStatus` 是中文。規格範例是「訂單接獲(未付款)」。同步會把同一訂單各品項的狀態去重後寫入 `status` 與 `shipStatus`。
+回應裡的 `itemStatus` / `shipStatus` 是中文。規格範例是「訂單接獲(未付款)」。正式查詢還看過：出貨通知(已付款)、配送結束、通知退貨、客戶取消、出貨確認。同步會把同一訂單各品項的狀態去重後寫入 `status` 與 `shipStatus`。
+
+經 relay 實測，兩家店的 OrderQuery 都能查到訂單。最近 7 日店 1 回 15 筆、店 2 回 4 筆。
 
 品項用 `entpGoodsNo`（商品原廠編號）當商品編號。規格的訂單查詢沒有條碼欄；若之後回應帶了條碼，仍先對條碼，條碼有填但對不到時不改用商品編號。`goodsType` 為「運費」的列不寫進品項。
 
@@ -136,7 +141,7 @@ CGF 訂單依文件不會出現在 Open API，需在 Wing 查看。
 ### 啟用
 
 1. 在店+後台申請 API，並確認呼叫 IP 含 `201.79.109.43`。
-2. 設定 `MOPLUS_API_TOKEN_1`、`MOPLUS_API_TOKEN_2`，以及可選店名。`RELAY_TOKEN` 已存在即可。
+2. 設定 `MOPLUS_API_TOKEN_1`、`MOPLUS_API_TOKEN_2`，店名設 `MOPLUS_SHOP_NAME_1=ColorFan`、`MOPLUS_SHOP_NAME_2=SHANER`。`RELAY_TOKEN` 已存在即可。
 3. 用老闆通行碼呼叫 `GET /api/moplus/status`，確認已設定的店 `enabled: true`。
 4. 手動同步：`POST /api/moplus/sync`。可選 JSON：`shopId`（`1` 或 `2`）、`fromDate`、`toDate`、`orderStatus`、`queryDateType`。
 5. Cron 與酷澎共用 `20 * * * *`。token 或 relay 未設時，mo+ cron 直接略過。每家店各寫一筆 sync log。

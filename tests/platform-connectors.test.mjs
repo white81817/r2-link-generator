@@ -62,7 +62,7 @@ function fakeDb() {
                   matchedCode: args[14],
                 });
               } else if (sql.includes('INSERT INTO platform_order_sync_log')) {
-                logs.push({ platform: args[0], source: args[1], upserted: args[5], actor: args[9] });
+                logs.push({ platform: args[0], source: args[1], upserted: args[5], error: args[8], actor: args[9] });
               }
               return { success: true };
             },
@@ -307,6 +307,7 @@ test('mo+ 查詢區間不可超過 30 日，且請求只打 OrderQuery', () => {
   assert.equal(ok.body.queryDateType, 'OrderDate');
   assert.equal(ok.body.orderStatus, 'All');
   assert.equal(ok.body.deliveryType, 'All');
+  assert.equal(ok.body.storeDeliveryType, 'All');
   assert.equal(ok.body.orderChangeAddrStatus, 'All');
 });
 
@@ -351,6 +352,8 @@ test('mo+ 分頁會抓到 totalOrders，且只呼叫 OrderQuery', async () => {
     urls.push(relay.url);
     assert.equal(relay.headers.Authorization, 'Bearer token-shop-1');
     const body = JSON.parse(relay.body);
+    assert.equal(body.deliveryType, 'All');
+    assert.equal(body.storeDeliveryType, 'All');
     if (body.pageIndex === 1) {
       return new Response(JSON.stringify({
         errorMessage: '',
@@ -409,6 +412,88 @@ test('mo+ token 未設時 cron 直接略過', async () => {
   const result = await runMoplusCron({}, null, async () => { called = true; return new Response('{}'); });
   assert.equal(result.skipped, true);
   assert.equal(called, false);
+});
+
+test('mo+ 實測狀態會原樣寫入，relay 的 JSON 字串 body 也能解開', async () => {
+  const observed = ['出貨通知(已付款)', '配送結束', '通知退貨', '客戶取消', '出貨確認'];
+  for (const status of observed) {
+    const raw = structuredClone(moplusFixture.listOrder[0]);
+    raw.listItem.forEach((item) => { item.itemStatus = status; item.shipStatus = status; });
+    const order = mapMoplusOrder(raw, { shopId: '1', shopName: 'ColorFan' });
+    assert.equal(order.status, status);
+    assert.equal(order.shipStatus, status);
+  }
+
+  const result = await listAllMoplusOrders(moplusEnv, { shopId: '1', shopName: 'ColorFan', token: 'token-shop-1' }, {
+    fromDate: '2027/01/01',
+    toDate: '2027/01/02',
+  }, async (_url, opt) => {
+    const body = JSON.parse(JSON.parse(opt.body).body);
+    assert.equal(body.storeDeliveryType, 'All');
+    const payload = structuredClone(moplusFixture);
+    payload.listOrder[0].listItem[0].itemStatus = '出貨通知(已付款)';
+    return new Response(JSON.stringify({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }), { status: 200 });
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.orders.length, 1);
+  assert.equal(result.orders[0].listItem[0].itemStatus, '出貨通知(已付款)');
+});
+
+test('mo+ 非空 errorMessage 會讓同步失敗並寫入 sync log', async () => {
+  const db = fakeDb();
+  const message = '查詢所有配送類型時，storeDeliveryType不可為null';
+  const result = await syncMoplusShops(moplusEnv, db, {
+    fromDate: '2027/01/01',
+    toDate: '2027/01/02',
+    fetchImpl: async () => new Response(JSON.stringify({
+      status: 200,
+      headers: {},
+      body: JSON.stringify({ errorMessage: message, totalOrders: 0, listOrder: [] }),
+    }), { status: 200 }),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(db.orders.size, 0);
+  assert.equal(db.logs.length, 2);
+  assert.match(db.logs[0].error, /storeDeliveryType不可為null/);
+  assert.match(db.logs[1].error, /storeDeliveryType不可為null/);
+});
+
+test('酷澎遇到 relay 包回來的 HTML 拒絕頁時回報存取錯誤', async () => {
+  const db = fakeDb();
+  const html = '<html><body>Sorry! Access denied</body></html>';
+  const listed = await listAllCoupangOrders(coupangEnv, {
+    createdAtFrom: '2027-01-01+08:00',
+    createdAtTo: '2027-01-02+08:00',
+    status: 'INSTRUCT',
+  }, async () => new Response(JSON.stringify({
+    status: 200,
+    headers: { 'content-type': 'text/html' },
+    body: html,
+  }), { status: 200 }));
+  assert.equal(listed.ok, false);
+  assert.match(listed.error, /不是 JSON|拒絕存取/);
+  assert.equal(listed.sheets.length, 0);
+
+  const synced = await syncCoupangOrders({
+    ...coupangEnv,
+    CACHE: { async get() { return '{}'; } },
+  }, db, {
+    createdAtFrom: '2027-01-01+08:00',
+    createdAtTo: '2027-01-02+08:00',
+    status: 'INSTRUCT',
+    fetchImpl: async () => new Response(JSON.stringify({
+      status: 200,
+      headers: {},
+      body: html,
+    }), { status: 200 }),
+  });
+  assert.equal(synced.ok, false);
+  assert.equal(db.orders.size, 0);
+  assert.match(db.logs[0].error, /不是 JSON|拒絕存取/);
 });
 
 test('mo+ 回呼用該店 token 驗證', () => {

@@ -7,7 +7,7 @@
 // - 訂單：GET /v2/providers/openapi/apis/api/v5/vendors/{vendorId}/ordersheets
 // 呼叫一律經固定 IP relay。金鑰未齊時安全停用。
 
-import { relayProxy } from './relay.js';
+import { looksLikeHtml, relayProxy } from './relay.js';
 
 export const COUPANG_HOST = 'https://api-gateway.coupang.com';
 export const COUPANG_ORDERS_PATH_PREFIX = '/v2/providers/openapi/apis/api/v5/vendors/';
@@ -125,7 +125,7 @@ export async function coupangRequest(env, { method = 'GET', path, query = '', fe
     accessKey: env.COUPANG_ACCESS_KEY,
   });
   const url = `${COUPANG_HOST}${path}${query ? `?${query}` : ''}`;
-  return relayProxy(env, {
+  const result = await relayProxy(env, {
     url,
     method,
     headers: {
@@ -136,6 +136,17 @@ export async function coupangRequest(env, { method = 'GET', path, query = '', fe
     },
     body: '',
   }, fetchImpl);
+  const raw = result && result.data && typeof result.data.raw === 'string' ? result.data.raw : '';
+  if (result.html || looksLikeHtml(raw) || (result.data && result.data.raw && result.data.code === undefined && !result.data.data)) {
+    return {
+      ok: false,
+      status: result.status || 502,
+      error: '酷澎回應不是 JSON，可能被拒絕存取',
+      data: result.data,
+    };
+  }
+  if (!result.ok && result.error) return result;
+  return result;
 }
 
 export async function listCoupangOrders(env, query, fetchImpl) {

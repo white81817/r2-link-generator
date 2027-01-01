@@ -151,10 +151,22 @@ export function buildMoplusOrderQuery(query = {}) {
       fromDate,
       toDate,
       deliveryType: 'All',
+      storeDeliveryType: 'All',
       orderStatus,
       orderChangeAddrStatus: 'All',
     },
   };
+}
+
+function firstMoplusError(data) {
+  if (str(data && data.errorMessage)) return str(data.errorMessage);
+  for (const order of (data && data.listOrder) || []) {
+    if (str(order && order.errorMessage)) return str(order.errorMessage);
+    for (const item of (order && order.listItem) || []) {
+      if (str(item && item.errorMessage)) return str(item.errorMessage);
+    }
+  }
+  return '';
 }
 
 export async function queryMoplusOrders(env, shop, query, fetchImpl) {
@@ -176,11 +188,17 @@ export async function queryMoplusOrders(env, shop, query, fetchImpl) {
     body: JSON.stringify(built.body),
   }, fetchImpl);
   const data = result.data && typeof result.data === 'object' ? result.data : {};
-  if (!result.ok) {
-    return { ok: false, status: result.status || 502, error: data.errorMessage || 'mo+ 訂單查詢失敗', data };
+  if (data.raw) {
+    return { ok: false, status: result.status || 502, error: result.error || 'mo+ 回應不是 JSON', data };
   }
-  if (str(data.errorMessage)) {
-    return { ok: false, status: 502, error: str(data.errorMessage), data };
+  const nestedError = firstMoplusError(data);
+  if (!result.ok || nestedError) {
+    return {
+      ok: false,
+      status: result.status && result.status >= 400 ? result.status : 502,
+      error: nestedError || data.errorMessage || result.error || 'mo+ 訂單查詢失敗',
+      data,
+    };
   }
   return {
     ok: true,
