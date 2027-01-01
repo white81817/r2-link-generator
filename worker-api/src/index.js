@@ -40,14 +40,14 @@ import {
   listCoupangProducts,
 } from './lib/coupang.js';
 import { runCoupangCron, syncCoupangOrders } from './lib/coupang-sync.js';
+import { momoConfigStatus } from './lib/connectors.js';
 import {
-  momoConfigStatus,
+  bearerToken,
+  findMoplusShop,
   moplusConfigStatus,
-  sha256Hex,
-  syncMoplusShops,
-  verifyMoplusWebhook,
-  writeConnectorSyncLog,
-} from './lib/connectors.js';
+  verifyMoplusCallback,
+} from './lib/moplus.js';
+import { applyMoplusCallback, runMoplusCron, syncMoplusShops } from './lib/moplus-sync.js';
 
 export { ProductIndex };
 
@@ -99,7 +99,7 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2027-01-01-platform-connectors-v2',
+  version: '2027-01-01-platform-connectors-v3',
   features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang', 'momo', 'moplus'],
   timestamp: new Date().toISOString(),
 }));
@@ -2402,7 +2402,7 @@ app.get('/api/coupang/inventory/:vendorItemId', async (c) => {
   return c.json({ ok: true, data: result.data });
 });
 
-// ── momo／mo+：規格未到，只回狀態，不呼叫平台 ───────────────────────────────
+// ── momo：規格未到，只回狀態。mo+：OrderQuery 同步 ─────────────────────────
 app.get('/api/momo/status', async (c) => {
   if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
     return c.json({ error: '未授權' }, 401);
@@ -2424,43 +2424,29 @@ app.post('/api/moplus/sync', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const result = await syncMoplusShops(c.env, ordersDb(c.env), {
     shopId: body && body.shopId,
+    fromDate: body && body.fromDate,
+    toDate: body && body.toDate,
+    orderStatus: body && body.orderStatus,
+    queryDateType: body && body.queryDateType,
   });
-  const status = result.status || 503;
-  return c.json({ ok: false, ...result }, status);
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing, shops: result.shops }, 503);
+  if (result.status === 404) return c.json({ error: result.error }, 404);
+  return c.json(result, result.ok ? 200 : 502);
 });
 
-app.post('/api/moplus/notifications', async (c) => {
-  const status = moplusConfigStatus(c.env);
-  if (!status.shopCount) {
-    return c.json({ error: status.error || 'MOPLUS_SHOPS 尚未設定' }, 503);
-  }
-  return c.json({ error: '請改用 /api/moplus/notifications/:shopId，才能分辨是哪一家店' }, 400);
-});
-
-app.post('/api/moplus/notifications/:shopId', async (c) => {
-  const provided = c.req.header('X-Moplus-Webhook-Secret')
-    || String(c.req.header('Authorization') || '').replace(/^Bearer\s+/i, '');
-  const auth = verifyMoplusWebhook(c.env, c.req.param('shopId'), provided);
+async function handleMoplusCallback(c, shopId) {
+  const auth = verifyMoplusCallback(c.env, bearerToken(c.req.header('Authorization')), shopId);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
-
+  const shop = findMoplusShop(c.env, auth.shop.shopId);
+  let payload = null;
   const raw = await c.req.text();
-  const digest = await sha256Hex(raw);
-  await writeConnectorSyncLog(ordersDb(c.env), {
-    platform: 'moplus',
-    source: 'webhook',
-    error: `已收到 ${auth.shop.shopName || auth.shop.shopId} 通知，規格尚未接入，未寫入訂單；shopId=${auth.shop.shopId}; bytes=${raw.length}; sha256=${digest}`,
-    actor: auth.shop.shopId,
-  });
-  // TODO: 規格到位後驗證 mo+ 通知內容，再轉成 platform_orders，並寫入 shopId / shopName。目前只記錄雜湊，不保存原文。
-  return c.json({
-    ok: true,
-    accepted: true,
-    stored: false,
-    shopId: auth.shop.shopId,
-    shopName: auth.shop.shopName,
-    reason: 'mo+ API 規格尚未接入',
-  });
-});
+  try { payload = raw ? JSON.parse(raw) : null; } catch { payload = null; }
+  const result = await applyMoplusCallback(c.env, ordersDb(c.env), shop, payload);
+  return c.json({ ok: result.ok, accepted: true, ...result });
+}
+
+app.post('/api/moplus/notifications', (c) => handleMoplusCallback(c, ''));
+app.post('/api/moplus/notifications/:shopId', (c) => handleMoplusCallback(c, c.req.param('shopId')));
 
 
 // ── Fetch handler：外層 wrapper 確保 CORS 覆蓋所有 response ─────────────────
@@ -2482,6 +2468,9 @@ export default {
 
   async scheduled(event, env, ctx) {
     // 每小時第 20 分（UTC）。金鑰未齊時直接略過，不打 relay、不寫入。
-    ctx.waitUntil(runCoupangCron(env, env.ORDERS_DB));
+    ctx.waitUntil((async () => {
+      await runCoupangCron(env, env.ORDERS_DB);
+      await runMoplusCron(env, env.ORDERS_DB);
+    })());
   },
 };

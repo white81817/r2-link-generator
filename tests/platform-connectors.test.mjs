@@ -11,16 +11,18 @@ import { mapCoupangOrdersheet, mergeCoupangShipments, runCoupangCron, syncCoupan
 import {
   momoConfigStatus,
   momoOtpLast3,
-  moplusConfigStatus,
-  momoConnector,
-  moplusConnector,
-  syncMoplusShops,
-  tagMoplusOrder,
-  verifyMoplusWebhook,
 } from '../worker-api/src/lib/connectors.js';
+import {
+  buildMoplusOrderQuery,
+  listAllMoplusOrders,
+  moplusConfigStatus,
+  verifyMoplusCallback,
+} from '../worker-api/src/lib/moplus.js';
+import { mapMoplusOrder, runMoplusCron, syncMoplusShops } from '../worker-api/src/lib/moplus-sync.js';
 import { buildLookupFromItems, matchOrderItems } from '../worker-api/src/lib/platform-orders.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/coupang-ordersheets.json', import.meta.url), 'utf8'));
+const moplusFixture = JSON.parse(readFileSync(new URL('./fixtures/moplus-order-query.json', import.meta.url), 'utf8'));
 
 const coupangEnv = {
   COUPANG_ACCESS_KEY: 'ak',
@@ -46,7 +48,7 @@ function fakeDb() {
               if (sql.includes('INSERT INTO platform_orders')) {
                 const key = `${args[0]}:${args[3]}`;
                 const prev = orders.get(key);
-                orders.set(key, { id: prev ? prev.id : nextId++, platform: args[0], platformOrderNo: args[3], status: args[10] });
+                orders.set(key, { id: prev ? prev.id : nextId++, platform: args[0], shopId: args[1], shopName: args[2], platformOrderNo: args[3], status: args[10] });
               } else if (sql.includes('DELETE FROM platform_order_items')) {
                 for (let i = items.length - 1; i >= 0; i--) {
                   if (items[i].orderId === args[0]) items.splice(i, 1);
@@ -268,76 +270,153 @@ test('momo 可用完整 OTP 序號，後三碼只在程式內取出', () => {
   assert.ok(missing.missing.includes('MOMO_OTP_SERIAL'));
 });
 
-test('mo+ 兩家店各自有狀態，且狀態不回傳密鑰', async () => {
-  const env = {
-    RELAY_TOKEN: 'r',
-    MOPLUS_SHOPS: JSON.stringify([
-      { shopId: 'shop-a', shopName: '店A', token: 'token-a', webhookSecret: 'hook-a' },
-      { shopId: 'shop-b', shopName: '店B', token: 'token-b', webhookSecret: 'hook-b' },
-    ]),
-  };
-  const status = moplusConfigStatus(env);
-  assert.equal(status.enabled, false);
-  assert.equal(status.configured, true);
-  assert.equal(status.shopCount, 2);
-  assert.equal(status.shops[0].shopId, 'shop-a');
-  assert.equal(status.shops[1].shopName, '店B');
-  const dumped = JSON.stringify(status);
-  assert.equal(dumped.includes('token-a'), false);
-  assert.equal(dumped.includes('hook-b'), false);
-  const empty = moplusConfigStatus({});
-  assert.equal(empty.configured, false);
-  assert.ok(empty.missing.includes('MOPLUS_SHOPS'));
-  const fetched = await moplusConnector.fetchOrders();
-  assert.equal(fetched.disabled, true);
-});
-
-test('mo+ 訂單會標上 shopId 與 shopName', () => {
-  const order = tagMoplusOrder({ platformOrderNo: 'MP1', items: [] }, { shopId: 'shop-a', shopName: '店A' });
-  assert.equal(order.platform, 'moplus');
-  assert.equal(order.shopId, 'shop-a');
-  assert.equal(order.shopName, '店A');
-});
-
-test('mo+ 同步會依店家各寫一筆 sync log', async () => {
-  const logs = [];
-  const db = {
-    prepare() {
-      return {
-        bind(...args) {
-          return { async run() { logs.push(args); } };
-        },
-      };
+const moplusEnv = {
+  RELAY_TOKEN: 'relay-secret',
+  MOPLUS_API_TOKEN_1: 'token-shop-1',
+  MOPLUS_API_TOKEN_2: 'token-shop-2',
+  MOPLUS_SHOP_NAME_1: '店A',
+  MOPLUS_SHOP_NAME_2: '店B',
+  CACHE: {
+    async get() {
+      return JSON.stringify({
+        '發-v 領蕾絲洋裝上衣-白#1': { barcode: '', code: '發-v 領蕾絲洋裝上衣-白', style: '白色', size: 'FREE' },
+      });
     },
-  };
-  const env = {
-    RELAY_TOKEN: 'r',
-    MOPLUS_SHOPS: JSON.stringify([
-      { shopId: 'shop-a', shopName: '店A', token: 'token-a', webhookSecret: 'hook-a' },
-      { shopId: 'shop-b', shopName: '店B', token: 'token-b', webhookSecret: 'hook-b' },
-    ]),
-  };
-  const result = await syncMoplusShops(env, db, {});
-  assert.equal(result.disabled, true);
-  assert.equal(result.results.length, 2);
-  assert.equal(logs.length, 2);
-  assert.equal(logs[0][9], 'shop-a');
-  assert.equal(logs[1][9], 'shop-b');
-  assert.match(logs[0][8], /shopId=shop-a/);
+  },
+};
+
+test('mo+ 兩家店各自有狀態，且狀態不回傳 token', () => {
+  const status = moplusConfigStatus(moplusEnv);
+  assert.equal(status.enabled, true);
+  assert.equal(status.shopCount, 2);
+  assert.equal(status.shops[0].shopName, '店A');
+  assert.equal(status.shops[1].shopId, '2');
+  const dumped = JSON.stringify(status);
+  assert.equal(dumped.includes('token-shop-1'), false);
+  assert.equal(dumped.includes('token-shop-2'), false);
+  const empty = moplusConfigStatus({});
+  assert.equal(empty.enabled, false);
+  assert.ok(empty.missing.includes('MOPLUS_API_TOKEN_1'));
 });
 
-test('mo+ 通知靠路徑與各店密鑰分辨店家', () => {
-  const env = {
-    MOPLUS_SHOPS: JSON.stringify([
-      { shopId: 'shop-a', shopName: '店A', token: 'token-a', webhookSecret: 'hook-a' },
-      { shopId: 'shop-b', shopName: '店B', token: 'token-b', webhookSecret: 'hook-b' },
-    ]),
-  };
-  assert.equal(verifyMoplusWebhook({}, 'shop-a', 'hook-a').status, 503);
-  assert.equal(verifyMoplusWebhook(env, 'shop-a', 'hook-b').status, 401);
-  assert.equal(verifyMoplusWebhook(env, 'missing', 'hook-a').status, 404);
-  const ok = verifyMoplusWebhook(env, 'shop-b', 'hook-b');
-  assert.equal(ok.ok, true);
-  assert.equal(ok.shop.shopId, 'shop-b');
-  assert.equal(ok.shop.shopName, '店B');
+test('mo+ 查詢區間不可超過 30 日，且請求只打 OrderQuery', () => {
+  const bad = buildMoplusOrderQuery({ fromDate: '2027/01/01', toDate: '2027/02/01' });
+  assert.match(bad.error, /30/);
+  const ok = buildMoplusOrderQuery({ fromDate: '2027-01-01', toDate: '2027/01/30' });
+  assert.equal(ok.body.maxPerPage, 100);
+  assert.equal(ok.body.queryDateType, 'OrderDate');
+  assert.equal(ok.body.orderStatus, 'All');
+  assert.equal(ok.body.deliveryType, 'All');
+  assert.equal(ok.body.orderChangeAddrStatus, 'All');
+});
+
+test('mo+ 規格範例會對成訂單，且不留下買家個資', () => {
+  const order = mapMoplusOrder(moplusFixture.listOrder[0], { shopId: '1', shopName: '店A' });
+  assert.equal(order.platform, 'moplus');
+  assert.equal(order.shopId, '1');
+  assert.equal(order.shopName, '店A');
+  assert.equal(order.platformOrderNo, 'xx0210005295xx');
+  assert.equal(order.status, '訂單接獲(未付款)');
+  assert.equal(order.shipStatus, '訂單接獲(未付款)');
+  assert.equal(order.items.length, 2);
+  assert.equal(order.items[0].productCode, '發-v 領蕾絲洋裝上衣-白');
+  assert.equal(order.items[0].barcode, '');
+  const dumped = JSON.stringify(order);
+  assert.equal(dumped.includes('柯 MOMO'), false);
+  assert.equal(dumped.includes('洲子街'), false);
+  assert.equal(dumped.includes('健康九十八路'), false);
+  assert.equal(dumped.includes('2022xxxxxxxx'), false);
+});
+
+test('mo+ 有條碼但對不到時不改用原廠編號', () => {
+  const raw = structuredClone(moplusFixture.listOrder[0]);
+  raw.listItem[0].barcode = 'MISSING';
+  const order = mapMoplusOrder(raw, { shopId: '1', shopName: '店A' });
+  const lookup = buildLookupFromItems({
+    '發-v 領蕾絲洋裝上衣-白#1': { barcode: '', code: '發-v 領蕾絲洋裝上衣-白', style: '白色', size: 'FREE' },
+  });
+  const matched = matchOrderItems(order.items, lookup);
+  assert.equal(matched[0].matchStatus, 'unmatched');
+  assert.equal(matched[0].matchReason, '找不到品項條碼');
+  assert.equal(matched[1].matchStatus, 'matched');
+});
+
+test('mo+ 分頁會抓到 totalOrders，且只呼叫 OrderQuery', async () => {
+  const urls = [];
+  const result = await listAllMoplusOrders(moplusEnv, { shopId: '1', shopName: '店A', token: 'token-shop-1' }, {
+    fromDate: '2027/01/01',
+    toDate: '2027/01/02',
+  }, async (_url, opt) => {
+    const relay = JSON.parse(opt.body);
+    urls.push(relay.url);
+    assert.equal(relay.headers.Authorization, 'Bearer token-shop-1');
+    const body = JSON.parse(relay.body);
+    if (body.pageIndex === 1) {
+      return new Response(JSON.stringify({
+        errorMessage: '',
+        pageIndex: 1,
+        maxPerPage: 100,
+        totalOrders: 101,
+        listOrder: Array.from({ length: 100 }, (_, i) => ({ orderNo: `A${i}`, listItem: [] })),
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      errorMessage: '',
+      pageIndex: 2,
+      maxPerPage: 100,
+      totalOrders: 101,
+      listOrder: [{ orderNo: 'A100', listItem: [] }],
+    }), { status: 200 });
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.pages, 2);
+  assert.equal(result.orders.length, 101);
+  assert.deepEqual(urls, [
+    'https://api3p.momo.com.tw/VendorApi/OrderQuery',
+    'https://api3p.momo.com.tw/VendorApi/OrderQuery',
+  ]);
+});
+
+test('mo+ 兩家店同步會各自寫入訂單與 sync log', async () => {
+  const db = fakeDb();
+  const tokens = [];
+  const result = await syncMoplusShops(moplusEnv, db, {
+    fromDate: '2027/01/01',
+    toDate: '2027/01/02',
+    fetchImpl: async (_url, opt) => {
+      const relay = JSON.parse(opt.body);
+      assert.match(relay.url, /\/VendorApi\/OrderQuery$/);
+      tokens.push(relay.headers.Authorization);
+      const orderNo = relay.headers.Authorization.includes('token-shop-2') ? 'SHOP2-ORDER' : 'SHOP1-ORDER';
+      const payload = structuredClone(moplusFixture);
+      payload.listOrder[0].orderNo = orderNo;
+      return new Response(JSON.stringify(payload), { status: 200 });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.results.length, 2);
+  assert.equal(db.orders.size, 2);
+  assert.equal([...db.orders.values()].some((row) => row.shopId === '1' && row.shopName === '店A'), true);
+  assert.equal([...db.orders.values()].some((row) => row.shopId === '2' && row.shopName === '店B'), true);
+  assert.equal(db.logs.length, 2);
+  assert.equal(db.logs[0].actor, '1');
+  assert.equal(db.logs[1].actor, '2');
+  assert.deepEqual(tokens, ['Bearer token-shop-1', 'Bearer token-shop-2']);
+});
+
+test('mo+ token 未設時 cron 直接略過', async () => {
+  let called = false;
+  const result = await runMoplusCron({}, null, async () => { called = true; return new Response('{}'); });
+  assert.equal(result.skipped, true);
+  assert.equal(called, false);
+});
+
+test('mo+ 回呼用該店 token 驗證', () => {
+  assert.equal(verifyMoplusCallback({}, 'token-shop-1').status, 503);
+  assert.equal(verifyMoplusCallback(moplusEnv, 'token-shop-2', '1').status, 401);
+  assert.equal(verifyMoplusCallback(moplusEnv, 'nope').status, 401);
+  const byToken = verifyMoplusCallback(moplusEnv, 'token-shop-2');
+  assert.equal(byToken.ok, true);
+  assert.equal(byToken.shop.shopId, '2');
+  assert.equal(byToken.shop.shopName, '店B');
 });
