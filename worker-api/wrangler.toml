@@ -14,3 +14,11 @@ class_name = "ProductIndex"
 [[migrations]]
 tag = "v1-product-index"
 new_sqlite_classes = ["ProductIndex"]
+
+# 平台訂單。正式環境需先建立 D1，再把 database_id 換成實際 UUID。
+# 本機測試用 --local，不依賴這個 placeholder。
+[[d1_databases]]
+binding = "ORDERS_DB"
+database_name = "didibox-orders"
+database_id = "00000000-0000-4000-8000-000000000001"
+migrations_dir = "migrations"

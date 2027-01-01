@@ -10,7 +10,25 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage();
 page.on('dialog', async (d) => { await d.accept(); });
 
+await page.goto('http://127.0.0.1:8080/about.html', { waitUntil: 'domcontentloaded' });
+const aboutZh = await page.locator('body').innerText();
+check('系統介紹頁免登入可看中文', /台灣迪品有限公司/.test(aboutZh) && /內部/.test(aboutZh) && /待填：聯絡 Email/.test(aboutZh), aboutZh.slice(0, 80));
+await page.goto('http://127.0.0.1:8080/about.html?lang=en', { waitUntil: 'domcontentloaded' });
+const aboutEn = await page.locator('body').innerText();
+check('系統介紹頁有英文', /internal company use only/.test(aboutEn) && /TBD: contact email/.test(aboutEn));
+await page.goto('http://127.0.0.1:8080/privacy.html', { waitUntil: 'domcontentloaded' });
+const privacyZh = await page.locator('body').innerText();
+check('隱私政策頁免登入可看', /隱私政策/.test(privacyZh) && /不蒐集、不儲存/.test(privacyZh) && /待填：資安負責人/.test(privacyZh));
+await page.goto('http://127.0.0.1:8080/privacy.html?lang=en', { waitUntil: 'domcontentloaded' });
+const privacyEn = await page.locator('body').innerText();
+check('隱私政策頁有英文', /Privacy Policy/.test(privacyEn) && /do not collect or store/.test(privacyEn));
+
 await page.goto('http://127.0.0.1:8080/index.html', { waitUntil: 'domcontentloaded' });
+const footer = await page.locator('.site-footer').innerText();
+check('首頁有系統介紹與隱私政策連結', /系統介紹/.test(footer) && /隱私政策/.test(footer), footer);
+await page.evaluate(() => switchTab('porders'));
+const porderVisible = await page.locator('#tab-porders').isVisible();
+check('平台訂單分頁可開啟', porderVisible);
 await page.evaluate(() => switchTab('product'));
 
 const parsed = await page.evaluate(() => parseVendorCode('規格\nhttps://detial.1688.com/offer/933370072634.html'));

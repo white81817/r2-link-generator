@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>didibox 系統介紹 / About didibox</title>
+  <style>
+    :root { --ink:#1f2933; --muted:#5f6b76; --line:#e5e7eb; --bg:#f7f7f5; --card:#fff; --accent:#0f766e; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; color:var(--ink); background:var(--bg); line-height:1.65; }
+    header, main, footer { max-width: 880px; margin: 0 auto; padding: 24px 20px; }
+    header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; flex-wrap:wrap; }
+    h1 { margin:0 0 8px; font-size: 28px; }
+    h2 { margin: 28px 0 8px; font-size: 20px; }
+    p, li { color: var(--ink); }
+    .muted { color: var(--muted); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+    .lang button { border:1px solid var(--line); background:#fff; padding:6px 10px; border-radius:8px; cursor:pointer; }
+    .lang button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+    a { color: var(--accent); }
+    .placeholder { background:#fff7ed; border:1px dashed #c2410c; color:#9a3412; padding:2px 6px; border-radius:4px; font-weight:600; }
+    table { width:100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom:1px solid var(--line); text-align:left; padding:8px 6px; vertical-align:top; }
+    .en { display:none; }
+    html[lang="en"] .zh { display:none; }
+    html[lang="en"] .en { display:block; }
+    html[lang="en"] table.en, html[lang="en"] span.en, html[lang="en"] li.en { display:revert; }
+    footer { color:var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="muted">台灣迪品有限公司</div>
+      <h1 class="zh">didibox 系統介紹</h1>
+      <h1 class="en">About didibox</h1>
+    </div>
+    <div class="lang">
+      <button type="button" id="btnZh" class="active" onclick="setLang('zh')">繁體中文</button>
+      <button type="button" id="btnEn" onclick="setLang('en')">English</button>
+    </div>
+  </header>
+  <main class="card">
+    <section class="zh">
+      <p>didibox 是<strong>台灣迪品有限公司</strong>自行建置、供<strong>自家團隊使用</strong>的電商營運管理系統，提供訂單匯總、庫存、商品庫和採購等功能。本系統目前僅供本公司內部使用。</p>
+      <h2>營運公司</h2>
+      <table>
+        <tr><th>公司名稱</th><td>台灣迪品有限公司</td></tr>
+        <tr><th>統一編號</th><td>83791872</td></tr>
+        <tr><th>登記地址</th><td>新北市五股區五工六路 46 號 4 樓</td></tr>
+        <tr><th>營業地址</th><td>新北市五股區五權五路 15 號 6 樓</td></tr>
+        <tr><th>聯絡 Email</th><td><span class="placeholder">［待填：聯絡 Email］</span></td></tr>
+        <tr><th>資安負責人</th><td><span class="placeholder">［待填：資安負責人］</span></td></tr>
+      </table>
+      <h2>系統用途與使用對象</h2>
+      <p>使用對象是本公司內部人員。系統協助整理多通路商品、庫存、訂單與採購準備，不是對外販售給其他賣家的 SaaS。</p>
+      <h2>現有功能</h2>
+      <ul>
+        <li>共用商品庫與商品資料維護</li>
+        <li>庫存資料檢視（含由既有 ERP 同步回來的庫存）</li>
+        <li>平台訂單匯總與商品庫對應（可匯入已整理的平台訂單）</li>
+        <li>標籤、報價、採購準備與內部分析工具</li>
+      </ul>
+      <h2>現有資料來源與規劃中的串接</h2>
+      <p>目前商品與庫存資料主要來自公司內部作業與既有 ERP 匯入。公司另有流程處理官網（1shop）與媽咪愛等通路。</p>
+      <p><strong>規劃中、尚未完成：</strong>直接串接蝦皮 Open Platform 與酷澎 Open API，讀取已授權店鋪的訂單、商品、庫存，以及後續出貨與面單作業。在正式授權完成前，審核畫面看到的是平台訂單模組與匯入資料，不是已上線的蝦皮即時 API。</p>
+      <h2>店家授權</h2>
+      <p>若未來完成蝦皮或酷澎串接，將由各店鋪有權限的帳號在該平台完成授權。店家可以在平台端取消授權；取消後系統會停止使用該店憑證，並依隱私政策刪除或停用相關授權資料。</p>
+      <h2>資料安全摘要</h2>
+      <ul>
+        <li>網站以 HTTPS 提供服務</li>
+        <li>後台資料需通行碼才能存取；另備審核用唯讀帳號</li>
+        <li>API 金鑰存放在伺服器端密鑰設定，不寫進程式碼</li>
+        <li>預設不蒐集買家姓名、電話、地址、Email</li>
+      </ul>
+      <p>詳細說明請見 <a href="/privacy">隱私政策</a>。內部同仁由 <a href="/">didibox 工具箱</a> 登入。</p>
+    </section>
+
+    <section class="en">
+      <p>didibox is an e-commerce operations system built by <strong>台灣迪品有限公司</strong> for <strong>its own team</strong>. It provides order aggregation, inventory, a shared product catalog, and purchasing support. The system is currently for internal company use only.</p>
+      <h2>Company</h2>
+      <table>
+        <tr><th>Legal name</th><td>台灣迪品有限公司</td></tr>
+        <tr><th>Business registration no.</th><td>83791872</td></tr>
+        <tr><th>Registered address</th><td>4F, No. 46, Wugong 6th Rd, Wugu Dist, New Taipei City, Taiwan</td></tr>
+        <tr><th>Business address</th><td>6F, No. 15, Wuquan 5th Rd, Wugu Dist, New Taipei City, Taiwan</td></tr>
+        <tr><th>Contact email</th><td><span class="placeholder">[TBD: contact email]</span></td></tr>
+        <tr><th>Security officer</th><td><span class="placeholder">[TBD: security officer]</span></td></tr>
+      </table>
+      <h2>Purpose and users</h2>
+      <p>The users are the company’s internal staff. didibox helps manage multi-channel products, inventory, orders, and purchasing preparation. It is not a SaaS product sold to other sellers.</p>
+      <h2>Current features</h2>
+      <ul>
+        <li>Shared product catalog and product maintenance</li>
+        <li>Inventory views, including stock synced from the existing ERP</li>
+        <li>Platform order aggregation and catalog matching for imported orders</li>
+        <li>Internal tools for labels, quotations, purchasing preparation, and analysis</li>
+      </ul>
+      <h2>Current data sources and planned integrations</h2>
+      <p>Product and inventory data currently come from internal operations and imports from the existing ERP. The company also has separate processes for channels such as the official website (1shop) and Mamilove.</p>
+      <p><strong>Planned, not yet completed:</strong> direct integration with Shopee Open Platform and Coupang Open API to read orders, products, and inventory of authorized shops, and later to support fulfillment and shipping labels. Until authorization is completed, reviewers will see the platform-order module and imported data, not a live Shopee API connection.</p>
+      <h2>Shop authorization</h2>
+      <p>If Shopee or Coupang integration is completed later, each shop will be authorized by an account with permission on that platform. A shop can revoke authorization on the platform. After revocation, didibox will stop using that shop’s credentials and delete or disable the related authorization data according to the privacy policy.</p>
+      <h2>Security summary</h2>
+      <ul>
+        <li>The site is served over HTTPS</li>
+        <li>Backend data requires a passcode; a read-only reviewer account is provided for platform review</li>
+        <li>API keys are stored in server-side secret settings and are not written into source code</li>
+        <li>Buyer name, phone, address, and email are not collected by default</li>
+      </ul>
+      <p>See the <a href="/privacy">privacy policy</a>. Internal staff sign in at the <a href="/">didibox toolbox</a>.</p>
+    </section>
+  </main>
+  <footer>
+    <a href="/about">系統介紹 / About</a> · <a href="/privacy">隱私政策 / Privacy</a> · <a href="/">didibox</a>
+  </footer>
+  <script>
+    function setLang(lang) {
+      document.documentElement.lang = lang === 'en' ? 'en' : 'zh-Hant';
+      document.getElementById('btnZh').classList.toggle('active', lang !== 'en');
+      document.getElementById('btnEn').classList.toggle('active', lang === 'en');
+    }
+    const q = new URLSearchParams(location.search).get('lang');
+    if (q === 'en') setLang('en');
+  </script>
+</body>
+</html>

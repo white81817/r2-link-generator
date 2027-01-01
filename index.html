@@ -296,9 +296,16 @@
     .hover\:text-teal-800:hover{color:#115e59}
     .border-teal-500{border-color:#14b8a6}
     .hover\:border-teal-500:hover{border-color:#14b8a6}
+    body.reviewer-mode .reviewer-hide { display: none !important; }
+    body.reviewer-mode #reviewerStockPanel { display: block !important; }
+    body.reviewer-mode #stockOpsPanel { display: none !important; }
+    #reviewerBanner { display:none; background:#0f766e; color:#fff; padding:8px 16px; font-size:13px; }
+    .site-footer { padding: 16px; text-align:center; font-size:12px; color:#6b7280; }
+    .site-footer a { color:#0f766e; margin: 0 6px; }
 </style>
 </head>
 <body>
+  <div id="reviewerBanner">審核唯讀模式：只能查看平台訂單、商品與庫存，無法寫入或查看績效等內部資料。</div>
 
   <!-- 分頁導航 -->
   <div class="tab-nav">
@@ -312,6 +319,7 @@
     <button class="tab-btn" onclick="switchTab('perf')">📊 績效儀表板</button>
     <button class="tab-btn" onclick="switchTab('po1688')">🛒 1688 採購</button>
     <button class="tab-btn" onclick="switchTab('dev-drafts')">🔬 選品／開發中</button>
+    <button class="tab-btn" onclick="switchTab('porders')">📦 平台訂單</button>
   </div>
 
   <!-- ========== 連結產生器 ========== -->
@@ -564,8 +572,13 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
 
   <!-- =================== 分頁切換腳本 =================== -->
   <script>
-    const TAB_IDS = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688', 'dev-drafts'];
+    const TAB_IDS = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688', 'dev-drafts', 'porders'];
+    const REVIEWER_TABS = ['porders', 'product', 'stock'];
+    function isReviewerMode() {
+      return document.body.classList.contains('reviewer-mode');
+    }
     function switchTab(tab) {
+      if (isReviewerMode() && !REVIEWER_TABS.includes(tab)) tab = 'porders';
       TAB_IDS.forEach(id => {
         document.getElementById('tab-' + id).style.display = (id === tab) ? 'block' : 'none';
       });
@@ -579,6 +592,8 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       if (tab === 'quote' && typeof initQuoteTab === 'function') initQuoteTab();
       if (tab === 'perf'  && typeof initPerfTab  === 'function') initPerfTab();
       if (tab === 'dev-drafts' && typeof initDevDraftsTab === 'function') initDevDraftsTab();
+      if (tab === 'porders' && typeof initPlatformOrdersTab === 'function') initPlatformOrdersTab();
+      if (tab === 'stock' && typeof renderReviewerStock === 'function') renderReviewerStock();
     }
 
     document.addEventListener('DOMContentLoaded', function() {
@@ -2080,7 +2095,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
     <div class="max-w-7xl mx-auto px-4 py-8">
 
       <div class="flex items-center gap-3 mb-4">
-        <button onclick="newProduct()" class="bg-emerald-600 text-white px-5 py-2 rounded-lg hover:bg-emerald-700 font-medium shadow">
+        <button onclick="newProduct()" class="reviewer-hide bg-emerald-600 text-white px-5 py-2 rounded-lg hover:bg-emerald-700 font-medium shadow">
           ＋ 新增商品
         </button>
         <h1 class="text-2xl font-bold text-gray-800">📦 產品建立</h1>
@@ -2111,7 +2126,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
             <span id="shareCount" class="text-xs text-gray-400"></span>
             <span id="shareItemCount" class="text-xs"></span>
             <span class="flex-1"></span>
-            <button onclick="toggleShareTools()" id="shareToolsBtn" class="text-xs bg-gray-100 hover:bg-gray-200 rounded px-3 py-1">⚙ 進階工具</button>
+            <button onclick="toggleShareTools()" id="shareToolsBtn" class="reviewer-hide text-xs bg-gray-100 hover:bg-gray-200 rounded px-3 py-1">⚙ 進階工具</button>
             <button onclick="shareLogout()" class="text-xs text-gray-400 hover:text-gray-600">中斷連線</button>
           </div>
           <div id="shareTools" class="hidden flex flex-wrap items-center gap-2 mb-2 bg-gray-50 rounded p-2">
@@ -4721,7 +4736,6 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       const pwd  = document.getElementById('sharePassword').value.trim();
       const user = document.getElementById('shareUser').value.trim();
       if (!pwd)  { alert('請輸入通行碼'); return; }
-      if (!user) { alert('請輸入你的名字，這樣才知道商品是誰改的'); return; }
 
       shareToken = pwd;
       setShareStatus('連線中…');
@@ -4731,9 +4745,15 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
         setShareStatus(status === 401 ? '通行碼錯誤' : `連線失敗（${data.error || status}）`, 'text-red-500');
         return;
       }
-      localStorage.setItem(SHARE_TOKEN_KEY, pwd);
-      localStorage.setItem(SHARE_USER_KEY, user);
       shareRole = data.role || '';
+      if (shareRole !== 'reviewer' && !user) {
+        shareToken = '';
+        shareRole = '';
+        alert('請輸入你的名字，這樣才知道商品是誰改的');
+        return;
+      }
+      localStorage.setItem(SHARE_TOKEN_KEY, pwd);
+      localStorage.setItem(SHARE_USER_KEY, user || (shareRole === 'reviewer' ? '審核' : ''));
       sharedList = data.list || [];
       onShareConnected();
     }
@@ -4741,10 +4761,12 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
     function onShareConnected() {
       document.getElementById('shareLogin').classList.add('hidden');
       document.getElementById('sharePanel').classList.remove('hidden');
-      setShareStatus(`已連線（${localStorage.getItem(SHARE_USER_KEY) || ''}${shareRole === 'admin' ? '・管理員' : ''}）`, 'text-green-600');
+      const roleLabel = shareRole === 'admin' ? '・管理員' : (shareRole === 'reviewer' ? '・審核唯讀' : '');
+      setShareStatus(`已連線（${localStorage.getItem(SHARE_USER_KEY) || ''}${roleLabel}）`, 'text-green-600');
       renderSharedList();
       loadSharedItems();   // 連上就把品項索引拉下來，狀態列才看得到筆數
       restoreShareTools();
+      applyReviewerMode(shareRole === 'reviewer');
     }
 
     function shareLogout() {
@@ -4753,6 +4775,41 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       document.getElementById('shareLogin').classList.remove('hidden');
       document.getElementById('sharePanel').classList.add('hidden');
       setShareStatus('未連線');
+      applyReviewerMode(false);
+    }
+
+    function applyReviewerMode(on) {
+      document.body.classList.toggle('reviewer-mode', !!on);
+      document.querySelectorAll('.tab-btn').forEach(function(btn, i) {
+        const id = TAB_IDS[i];
+        btn.style.display = (!on || REVIEWER_TABS.includes(id)) ? '' : 'none';
+      });
+      const banner = document.getElementById('reviewerBanner');
+      if (banner) banner.style.display = on ? 'block' : 'none';
+      if (on) {
+        const current = new URLSearchParams(location.search).get('tab');
+        switchTab(REVIEWER_TABS.includes(current) ? current : 'porders');
+        lockReviewerProductForm(true);
+      } else {
+        lockReviewerProductForm(false);
+      }
+    }
+
+    function lockReviewerProductForm(on) {
+      const root = document.getElementById('tab-product');
+      if (!root) return;
+      root.querySelectorAll('input, select, textarea, button').forEach((el) => {
+        if (el.id === 'sharePassword' || el.id === 'shareUser' || el.closest('#shareLogin')) return;
+        if (el.id === 'shareSearch') return;
+        if (on) {
+          if (el.dataset.reviewerPrevDisabled === undefined) el.dataset.reviewerPrevDisabled = el.disabled ? '1' : '0';
+          if (el.tagName === 'BUTTON' && /重新整理|搜尋/.test(el.textContent || '')) return;
+          el.disabled = true;
+        } else if (el.dataset.reviewerPrevDisabled !== undefined) {
+          el.disabled = el.dataset.reviewerPrevDisabled === '1';
+          delete el.dataset.reviewerPrevDisabled;
+        }
+      });
     }
 
     // 索引補標籤這件事使用者不該需要知道，偵測到就自動補一次。
@@ -6496,6 +6553,25 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
     <div class="max-w-5xl mx-auto py-8 px-4">
       <h1 class="text-2xl font-bold text-gray-800 mb-6">🔄 刷庫存</h1>
 
+      <div id="reviewerStockPanel" class="hidden bg-white p-6 rounded-lg shadow-md mb-6">
+        <h2 class="text-lg font-semibold text-gray-700 mb-2">庫存一覽（唯讀）</h2>
+        <p class="text-sm text-gray-500 mb-3">顯示共用商品庫的品項條碼、編號與庫存。審核帳號不能改庫存。</p>
+        <input id="reviewerStockSearch" type="text" class="border rounded px-3 py-1.5 text-sm w-full mb-3" placeholder="搜尋商品編號／條碼／名稱" oninput="renderReviewerStock()">
+        <div class="overflow-auto max-h-96">
+          <table class="w-full text-sm">
+            <thead><tr class="bg-gray-100 text-gray-600">
+              <th class="text-left px-3 py-2">商品編號</th>
+              <th class="text-left px-3 py-2">條碼</th>
+              <th class="text-left px-3 py-2">名稱</th>
+              <th class="text-left px-3 py-2">規格</th>
+              <th class="text-right px-3 py-2">庫存</th>
+            </tr></thead>
+            <tbody id="reviewerStockRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="stockOpsPanel">
       <!-- Step 1: Import ERP data -->
       <div class="bg-white p-6 rounded-lg shadow-md mb-6">
         <h2 class="text-lg font-semibold text-gray-700 mb-4">Step 1｜匯入 ERP 資料</h2>
@@ -6594,6 +6670,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
             <div id="mamyUnmatched" class="mt-2 hidden"></div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   </div>
@@ -9462,5 +9539,188 @@ ${co.bank?`<div class="bank">
 
     document.addEventListener('DOMContentLoaded', () => { initDevDraftsTab(); });
   </script>
+
+  <!-- =================== 平台訂單 Tab =================== -->
+  <div id="tab-porders" style="display:none" class="bg-gray-50 min-h-screen">
+    <div class="max-w-7xl mx-auto px-4 py-8">
+      <div class="flex items-center justify-between gap-3 mb-4">
+        <h1 class="text-2xl font-bold text-gray-800">📦 平台訂單</h1>
+        <span id="porderStatus" class="text-sm text-gray-500">尚未載入</span>
+      </div>
+      <div class="bg-white rounded-lg shadow-md p-4 mb-4">
+        <div class="flex flex-wrap items-end gap-2 mb-3">
+          <div>
+            <label class="block text-xs text-gray-500 mb-0.5">通行碼</label>
+            <input id="porderPassword" type="password" class="border rounded px-2 py-1 text-sm w-40" placeholder="內部或審核通行碼">
+          </div>
+          <button onclick="porderLogin()" class="bg-sky-600 text-white px-4 py-1.5 rounded text-sm hover:bg-sky-700">連線</button>
+          <button onclick="loadPlatformOrders()" class="bg-gray-100 hover:bg-gray-200 px-3 py-1.5 rounded text-sm">重新整理</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <select id="porderPlatform" class="border rounded px-2 py-1 text-sm" onchange="loadPlatformOrders()">
+            <option value="">全部平台</option>
+            <option value="shopee">蝦皮</option>
+            <option value="coupang">酷澎</option>
+            <option value="momo">momo</option>
+            <option value="1shop">官網</option>
+            <option value="mamilove">媽咪愛</option>
+          </select>
+          <input id="porderShop" class="border rounded px-2 py-1 text-sm" placeholder="店名或店號" onchange="loadPlatformOrders()">
+          <input id="porderState" class="border rounded px-2 py-1 text-sm" placeholder="狀態" onchange="loadPlatformOrders()">
+          <input id="porderFrom" type="date" class="border rounded px-2 py-1 text-sm" onchange="loadPlatformOrders()">
+          <input id="porderTo" type="date" class="border rounded px-2 py-1 text-sm" onchange="loadPlatformOrders()">
+          <label class="text-sm text-gray-600 flex items-center gap-1"><input id="porderUnmatched" type="checkbox" onchange="loadPlatformOrders()"> 只看未對應</label>
+        </div>
+      </div>
+      <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <table class="w-full text-sm">
+          <thead><tr class="bg-gray-100 text-gray-600">
+            <th class="text-left px-3 py-2">平台</th>
+            <th class="text-left px-3 py-2">店</th>
+            <th class="text-left px-3 py-2">訂單號</th>
+            <th class="text-left px-3 py-2">狀態</th>
+            <th class="text-left px-3 py-2">下單時間</th>
+            <th class="text-right px-3 py-2">金額</th>
+            <th class="text-right px-3 py-2">未對應</th>
+          </tr></thead>
+          <tbody id="porderRows"></tbody>
+        </table>
+      </div>
+      <div id="porderDetail" class="bg-white rounded-lg shadow-md p-4 mb-4 hidden"></div>
+      <div class="bg-white rounded-lg shadow-md p-4">
+        <h2 class="text-lg font-semibold text-gray-700 mb-2">未對應清單</h2>
+        <div id="porderUnmatchedList" class="text-sm text-gray-600">尚無資料</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    let porderPage = 1;
+
+    function porderToken() {
+      return shareToken || (document.getElementById('porderPassword') && document.getElementById('porderPassword').value.trim()) || '';
+    }
+
+    async function porderApi(path) {
+      const token = porderToken();
+      const res = await fetch(SHARE_API + path, { headers: { 'X-Quote-Token': token } });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    }
+
+    async function porderLogin() {
+      const pwd = document.getElementById('porderPassword').value.trim();
+      if (!pwd) { alert('請輸入通行碼'); return; }
+      shareToken = pwd;
+      const { ok, data } = await shareApi('/api/products');
+      if (!ok) { shareToken = ''; alert(data.error || '通行碼錯誤'); return; }
+      shareRole = data.role || '';
+      localStorage.setItem(SHARE_TOKEN_KEY, pwd);
+      if (!localStorage.getItem(SHARE_USER_KEY)) localStorage.setItem(SHARE_USER_KEY, shareRole === 'reviewer' ? '審核' : '使用者');
+      sharedList = data.list || [];
+      onShareConnected();
+      loadPlatformOrders();
+    }
+
+    async function initPlatformOrdersTab() {
+      if (shareToken && document.getElementById('porderPassword') && !document.getElementById('porderPassword').value) {
+        document.getElementById('porderPassword').value = shareToken;
+      }
+      if (porderToken()) loadPlatformOrders();
+    }
+
+    async function loadPlatformOrders() {
+      const statusEl = document.getElementById('porderStatus');
+      if (!porderToken()) { statusEl.textContent = '請先輸入通行碼'; return; }
+      const params = new URLSearchParams();
+      const platform = document.getElementById('porderPlatform').value;
+      const shop = document.getElementById('porderShop').value.trim();
+      const state = document.getElementById('porderState').value.trim();
+      const from = document.getElementById('porderFrom').value;
+      const to = document.getElementById('porderTo').value;
+      if (platform) params.set('platform', platform);
+      if (shop) params.set('shop', shop);
+      if (state) params.set('status', state);
+      if (from) params.set('from', from);
+      if (to) params.set('to', to + 'T23:59:59');
+      if (document.getElementById('porderUnmatched').checked) params.set('unmatched', '1');
+      params.set('page', String(porderPage));
+      statusEl.textContent = '載入中…';
+      const { ok, data } = await porderApi('/api/platform-orders?' + params.toString());
+      if (!ok) { statusEl.textContent = data.error || '讀取失敗'; return; }
+      const rows = data.list || [];
+      statusEl.textContent = `共 ${data.total || 0} 筆`;
+      document.getElementById('porderRows').innerHTML = rows.map((o) => `
+        <tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showPlatformOrder('${escAttr(o.platform)}','${escAttr(o.platformOrderNo)}')">
+          <td class="px-3 py-2">${escHtml(o.platform || '')}</td>
+          <td class="px-3 py-2">${escHtml(o.shopName || o.shopId || '')}</td>
+          <td class="px-3 py-2 font-mono">${escHtml(o.platformOrderNo || '')}</td>
+          <td class="px-3 py-2">${escHtml(o.status || '')}</td>
+          <td class="px-3 py-2">${escHtml(o.orderTime || '')}</td>
+          <td class="px-3 py-2 text-right">${o.amount == null ? '' : o.amount}</td>
+          <td class="px-3 py-2 text-right ${o.unmatchedCount ? 'text-orange-600 font-semibold' : ''}">${o.unmatchedCount || 0}</td>
+        </tr>`).join('') || '<tr><td class="px-3 py-4 text-gray-400" colspan="7">沒有符合的訂單</td></tr>';
+      loadUnmatchedOrders();
+    }
+
+    async function showPlatformOrder(platform, orderNo) {
+      const box = document.getElementById('porderDetail');
+      const { ok, data } = await porderApi('/api/platform-orders/detail?platform=' + encodeURIComponent(platform) + '&orderNo=' + encodeURIComponent(orderNo));
+      if (!ok) { box.classList.remove('hidden'); box.textContent = data.error || '讀取明細失敗'; return; }
+      const o = data.order || {};
+      const items = data.items || [];
+      box.classList.remove('hidden');
+      box.innerHTML = `<h2 class="font-semibold mb-2">${escHtml(o.platform)} ${escHtml(o.platformOrderNo)}</h2>
+        <p class="text-sm text-gray-500 mb-2">${escHtml(o.shopName || '')} · ${escHtml(o.status || '')} · ${escHtml(o.orderTime || '')}</p>
+        <table class="w-full text-sm"><thead><tr class="bg-gray-50">
+          <th class="text-left px-2 py-1">品名</th><th class="text-left px-2 py-1">條碼</th><th class="text-left px-2 py-1">貨號</th>
+          <th class="text-right px-2 py-1">數量</th><th class="text-left px-2 py-1">對應</th></tr></thead><tbody>
+          ${items.map((it) => `<tr class="border-t">
+            <td class="px-2 py-1">${escHtml(it.name || '')}</td>
+            <td class="px-2 py-1 font-mono">${escHtml(it.barcode || '')}</td>
+            <td class="px-2 py-1 font-mono">${escHtml(it.productCode || '')}</td>
+            <td class="px-2 py-1 text-right">${it.qty || 0}</td>
+            <td class="px-2 py-1 ${it.matchStatus === 'matched' ? 'text-green-700' : 'text-orange-600'}">${escHtml(it.matchStatus === 'matched' ? ((it.matchedCode || '') + ' / ' + (it.matchVia || '')) : (it.matchReason || '未對應'))}</td>
+          </tr>`).join('')}
+        </tbody></table>`;
+    }
+
+    async function loadUnmatchedOrders() {
+      const el = document.getElementById('porderUnmatchedList');
+      const platform = document.getElementById('porderPlatform').value;
+      const { ok, data } = await porderApi('/api/platform-orders/unmatched' + (platform ? ('?platform=' + encodeURIComponent(platform)) : ''));
+      if (!ok) { el.textContent = data.error || '讀取未對應清單失敗'; return; }
+      const list = data.list || [];
+      el.innerHTML = list.length ? list.map((it) =>
+        `<div class="border-b py-1">${escHtml(it.platform)} ${escHtml(it.platformOrderNo)} · ${escHtml(it.name || '')} · 條碼 ${escHtml(it.barcode || '（無）')} · 貨號 ${escHtml(it.productCode || '（無）')} · ${escHtml(it.matchReason || '')}</div>`
+      ).join('') : '目前沒有未對應品項';
+    }
+
+    function renderReviewerStock() {
+      const panel = document.getElementById('reviewerStockPanel');
+      const tbody = document.getElementById('reviewerStockRows');
+      if (!panel || !tbody) return;
+      if (!isReviewerMode()) { panel.style.display = 'none'; return; }
+      panel.style.display = 'block';
+      const q = ((document.getElementById('reviewerStockSearch') || {}).value || '').trim().toUpperCase();
+      const items = Object.values(sharedItems || {});
+      const rows = items.filter((it) => {
+        if (!q) return true;
+        return [it.code, it.barcode, it.name, it.style, it.size].some((v) => String(v || '').toUpperCase().includes(q));
+      }).slice(0, 200);
+      tbody.innerHTML = rows.map((it) => `<tr class="border-t">
+        <td class="px-3 py-1 font-mono">${escHtml(it.code || '')}</td>
+        <td class="px-3 py-1 font-mono">${escHtml(it.barcode || '')}</td>
+        <td class="px-3 py-1">${escHtml(it.name || '')}</td>
+        <td class="px-3 py-1">${escHtml([it.style, it.size].filter(Boolean).join(' / '))}</td>
+        <td class="px-3 py-1 text-right">${escHtml(it.usaleStock ?? it.stock ?? '')}</td>
+      </tr>`).join('') || '<tr><td class="px-3 py-3 text-gray-400" colspan="5">沒有庫存資料，請先連線</td></tr>';
+    }
+  </script>
+  <footer class="site-footer">
+    <a href="/about">系統介紹</a>
+    <a href="/privacy">隱私政策</a>
+    <a href="/about?lang=en">About</a>
+    <a href="/privacy?lang=en">Privacy</a>
+  </footer>
 </body>
 </html>

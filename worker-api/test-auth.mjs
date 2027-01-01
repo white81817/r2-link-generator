@@ -6,27 +6,12 @@
  *   cd worker-api && node test-auth.mjs
  */
 
-// 模擬 validatePerfToken 與 validateProductToken 的邏輯
-// （從 src/index.js 擷取，確保測試與實作一致）
-
-function validatePerfToken(token, env) {
-  if (!token) return null;
-  if (env.QUOTE_ADMIN_PASSWORD && token === env.QUOTE_ADMIN_PASSWORD) return { role: 'owner' };
-  return null;
-}
-
-function validateProductToken(token, env) {
-  // 模擬 validateQuoteToken（簡化版）
-  if (!token) return null;
-  if (env.QUOTE_ADMIN_PASSWORD && token === env.QUOTE_ADMIN_PASSWORD) return 'admin';
-  if (env.QUOTE_PASSWORD && token === env.QUOTE_PASSWORD) return 'user';
-  // PW_* 個人通行碼
-  for (const pm of ['Peter', 'Yuki', 'Kai', 'Patty']) {
-    const pw = env['PW_' + pm.toUpperCase()];
-    if (pw && token === pw) return 'user';
-  }
-  return null;
-}
+import {
+  validatePerfToken,
+  validateProductToken,
+  validateReviewerToken,
+  validateCatalogReadToken,
+} from './src/lib/auth.js';
 
 // 測試環境
 const mockEnv = {
@@ -36,6 +21,7 @@ const mockEnv = {
   PW_YUKI: 'yuki-pw',
   PW_KAI: 'kai-pw',
   PW_PATTY: 'patty-pw',
+  REVIEWER_PASSWORD: 'reviewer-pw',
 };
 
 let passed = 0;
@@ -137,6 +123,24 @@ test('PW_PATTY → user (product access OK)',
 // 錯誤通行碼
 test('wrong passcode → null',
   validateProductToken('wrong-password', mockEnv),
+  null
+);
+
+console.log('\n=== reviewer 測試 ===\n');
+test('reviewer passcode → reviewer',
+  validateReviewerToken('reviewer-pw', mockEnv),
+  'reviewer'
+);
+test('reviewer 可讀商品目錄',
+  validateCatalogReadToken('reviewer-pw', mockEnv),
+  'reviewer'
+);
+test('reviewer 不能走內部商品寫入角色',
+  validateProductToken('reviewer-pw', mockEnv),
+  null
+);
+test('reviewer 不能看績效',
+  validatePerfToken('reviewer-pw', mockEnv),
   null
 );
 

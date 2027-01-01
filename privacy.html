@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>didibox 隱私政策 / Privacy Policy</title>
+  <style>
+    :root { --ink:#1f2933; --muted:#5f6b76; --line:#e5e7eb; --bg:#f7f7f5; --card:#fff; --accent:#0f766e; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; color:var(--ink); background:var(--bg); line-height:1.65; }
+    header, main, footer { max-width: 880px; margin: 0 auto; padding: 24px 20px; }
+    header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; flex-wrap:wrap; }
+    h1 { margin:0 0 8px; font-size: 28px; }
+    h2 { margin: 28px 0 8px; font-size: 20px; }
+    .muted { color: var(--muted); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+    .lang button { border:1px solid var(--line); background:#fff; padding:6px 10px; border-radius:8px; cursor:pointer; }
+    .lang button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+    a { color: var(--accent); }
+    .placeholder { background:#fff7ed; border:1px dashed #c2410c; color:#9a3412; padding:2px 6px; border-radius:4px; font-weight:600; }
+    .en { display:none; }
+    html[lang="en"] .zh { display:none; }
+    html[lang="en"] .en { display:block; }
+    footer { color:var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="muted">台灣迪品有限公司</div>
+      <h1 class="zh">隱私政策</h1>
+      <h1 class="en">Privacy Policy</h1>
+      <p class="muted zh">生效日期：2027-01-01　更新日期：2027-01-01</p>
+      <p class="muted en">Effective date: 2027-01-01　Last updated: 2027-01-01</p>
+    </div>
+    <div class="lang">
+      <button type="button" id="btnZh" class="active" onclick="setLang('zh')">繁體中文</button>
+      <button type="button" id="btnEn" onclick="setLang('en')">English</button>
+    </div>
+  </header>
+  <main class="card">
+    <section class="zh">
+      <p>本政策說明 didibox 如何處理資料。管理者是<strong>台灣迪品有限公司</strong>。didibox 目前是本公司內部使用的電商營運管理系統。</p>
+      <p>登記地址：新北市五股區五工六路 46 號 4 樓<br>
+         營業地址：新北市五股區五權五路 15 號 6 樓<br>
+         隱私與一般聯絡 Email：<span class="placeholder">［待填：聯絡 Email］</span><br>
+         資安聯絡窗口／資安負責人：<span class="placeholder">［待填：資安負責人與資安 Email］</span></p>
+
+      <h2>1. 資料來源</h2>
+      <ul>
+        <li>公司內部人員在系統中建立或匯入的商品、庫存、報價與作業資料。</li>
+        <li>由既有 ERP 或內部流程匯入的平台訂單資料。</li>
+        <li>未來若完成蝦皮或酷澎授權，資料將來自店家授權後的官方 Open Platform / Open API。</li>
+      </ul>
+
+      <h2>2. 蒐集哪些資料</h2>
+      <ul>
+        <li>店鋪識別資料：平台、店名、店鋪編號（若有）。</li>
+        <li>訂單資料：平台訂單號、狀態、時間、金額、物流方式、追蹤號、商品明細。</li>
+        <li>商品與庫存資料：商品編號、條碼、規格、庫存數量。</li>
+        <li>內部帳號作業所需的通行碼驗證結果與操作者名稱。</li>
+      </ul>
+      <p><strong>買家個人資料：</strong>目前預設<strong>不蒐集、不儲存</strong>買家姓名、電話、Email、收件地址。匯入時若來源含這些欄位，系統會捨棄。物流面單若含個資，目前不安裝進 didibox 長期保存。若之後因出貨作業必須讀取買家個資，會先更新本政策並依法完成平台要求的保護措施。</p>
+
+      <h2>3. 使用目的</h2>
+      <p>資料僅用於本公司店鋪的訂單處理、配貨、出貨準備、庫存與銷售統計，以及內部營運管理。我們不會出售資料，不會把資料做成行銷名單，也不會引導買家到原平台以外交易。</p>
+
+      <h2>4. 保存期限</h2>
+      <ul>
+        <li>買家個人資料：目前不保存。若未來依法或因平台要求而處理，保存不超過作業必要期間，且最長 90 天；法令另有要求者除外。逾期刪除或去識別化。</li>
+        <li>不含買家個資的訂單、商品、庫存作業紀錄：於營運必要期間保存，並可依內部管理需要刪除。</li>
+        <li>不含個資的存取與同步紀錄：至少保存 90 天，供資安與作業追查。</li>
+      </ul>
+
+      <h2>5. 存取控管</h2>
+      <ul>
+        <li>後台功能需通行碼。內部角色可依職責使用對應功能。</li>
+        <li>平台審核使用獨立的唯讀帳號，只能查看平台訂單、商品與庫存，不能寫入，也不能查看績效等內部資料。</li>
+        <li>API 金鑰與通行碼存放在伺服器端密鑰設定。</li>
+      </ul>
+
+      <h2>6. 加密與傳輸安全</h2>
+      <ul>
+        <li>對外網站與 API 使用 HTTPS（TLS 1.2 以上）。</li>
+        <li>目前預設不儲存買家個資，因此沒有另建買家個資加密欄。若未來開始儲存，會加密保存並限制存取。</li>
+      </ul>
+
+      <h2>7. 處理業者與跨境儲存</h2>
+      <p>系統部署於 Cloudflare（Pages、Workers、KV，以及規劃中的 D1）。資料可能儲存在 Cloudflare 的資料中心。若啟用酷澎 API，請求會經新加坡固定 IP 轉發服務轉送，轉發過程不把金鑰寫進前端。我們只使用完成服務所需的處理業者。</p>
+
+      <h2>8. 取消授權、服務終止與刪除</h2>
+      <p>店家在電商平台取消授權，或本公司停止使用某項串接後，將停止使用相關授權憑證，並刪除或停用該店的授權資料。內部人員或當事人依法請求刪除時，我們會在確認身分與法令要求後處理。</p>
+
+      <h2>9. 查詢、更正與刪除</h2>
+      <p>如需查詢、更正或刪除與您相關的資料，請來信 <span class="placeholder">［待填：聯絡 Email］</span>。我們會在合理期間內回覆。因目前預設不保存買家個資，多數訂單作業資料需由下單平台或本公司內部流程協助確認。</p>
+
+      <h2>10. 資安事件</h2>
+      <p>若發現可能影響資料的資安事件，本公司會盡快處理，並在需要時通知相關平台與當事人。若事件涉及蝦皮資料，將依蝦皮要求盡快通知，最晚於知悉後 24 小時內通知蝦皮。資安聯絡窗口：<span class="placeholder">［待填：資安負責人與資安 Email］</span>。</p>
+
+      <h2>11. 政策變更</h2>
+      <p>本政策更新時，會修改本頁的更新日期。重大變更會在系統介紹頁或本頁公告。</p>
+    </section>
+
+    <section class="en">
+      <p>This policy explains how didibox handles data. The controller is <strong>台灣迪品有限公司</strong>. didibox is currently an internal e-commerce operations system used by the company.</p>
+      <p>Registered address: 4F, No. 46, Wugong 6th Rd, Wugu Dist, New Taipei City, Taiwan<br>
+         Business address: 6F, No. 15, Wuquan 5th Rd, Wugu Dist, New Taipei City, Taiwan<br>
+         Privacy and general contact email: <span class="placeholder">[TBD: contact email]</span><br>
+         Security contact / security officer: <span class="placeholder">[TBD: security officer and security email]</span></p>
+
+      <h2>1. Sources of data</h2>
+      <ul>
+        <li>Product, inventory, quotation, and operational data created or imported by company staff.</li>
+        <li>Platform order data imported from the existing ERP or internal processes.</li>
+        <li>If Shopee or Coupang authorization is completed later, data will come from the official Open Platform / Open API after each shop authorizes access.</li>
+      </ul>
+
+      <h2>2. Data we collect</h2>
+      <ul>
+        <li>Shop identifiers: platform, shop name, and shop ID if available.</li>
+        <li>Order data: platform order number, status, timestamps, amounts, logistics method, tracking number, and item lines.</li>
+        <li>Product and inventory data: product code, barcode, variant, and stock quantity.</li>
+        <li>Passcode verification results and operator names needed for internal use.</li>
+      </ul>
+      <p><strong>Buyer personal data:</strong> By default we currently <strong>do not collect or store</strong> buyer name, phone, email, or shipping address. If an import source contains these fields, the system discards them. Shipping labels that contain personal data are not kept in didibox for long-term storage. If fulfillment later requires buyer personal data, we will update this policy and complete the platform’s required safeguards first.</p>
+
+      <h2>3. Purposes</h2>
+      <p>Data is used only to process orders for the company’s own shops, prepare picking and fulfillment, manage inventory and sales statistics, and support internal operations. We do not sell data, build marketing lists, or direct buyers to transact off the original platform.</p>
+
+      <h2>4. Retention</h2>
+      <ul>
+        <li>Buyer personal data: not retained at present. If we later process such data as required by law or a platform, we will keep it only as long as needed and no longer than 90 days, unless law requires otherwise. After that we delete or de-identify it.</li>
+        <li>Order, product, and inventory records that do not contain buyer personal data: retained for as long as needed for operations, and may be deleted under internal management rules.</li>
+        <li>Access and sync logs that contain no personal data: kept for at least 90 days for security and operational review.</li>
+      </ul>
+
+      <h2>5. Access control</h2>
+      <ul>
+        <li>Backend features require a passcode. Internal roles can use the features assigned to their duties.</li>
+        <li>Platform review uses a separate read-only account that can view platform orders, products, and inventory only. It cannot write data or view internal information such as performance dashboards.</li>
+        <li>API keys and passcodes are stored in server-side secret settings.</li>
+      </ul>
+
+      <h2>6. Encryption and transmission security</h2>
+      <ul>
+        <li>The public site and APIs use HTTPS (TLS 1.2 or above).</li>
+        <li>Because buyer personal data is not stored by default, there is no separate encrypted field for buyer personal data today. If we start storing it later, we will encrypt it and restrict access.</li>
+      </ul>
+
+      <h2>7. Processors and cross-border storage</h2>
+      <p>The system is hosted on Cloudflare (Pages, Workers, KV, and planned D1). Data may be stored in Cloudflare data centers. If the Coupang API is enabled, requests are forwarded through a Singapore fixed-IP relay; keys are not placed in the frontend. We use processors only as needed to provide the service.</p>
+
+      <h2>8. Revocation, termination, and deletion</h2>
+      <p>If a shop revokes authorization on an e-commerce platform, or if the company stops using an integration, we will stop using the related credentials and delete or disable that shop’s authorization data. When staff or a data subject requests deletion as permitted by law, we will handle the request after verifying identity and legal requirements.</p>
+
+      <h2>9. Access, correction, and deletion requests</h2>
+      <p>To request access, correction, or deletion of data related to you, email <span class="placeholder">[TBD: contact email]</span>. We will reply within a reasonable period. Because buyer personal data is not stored by default, most order records must be confirmed through the original platform or the company’s internal process.</p>
+
+      <h2>10. Security incidents</h2>
+      <p>If we discover a security incident that may affect data, we will handle it promptly and notify the relevant platform and individuals when required. If an incident involves Shopee data, we will notify Shopee as soon as possible and no later than 24 hours after becoming aware of it. Security contact: <span class="placeholder">[TBD: security officer and security email]</span>.</p>
+
+      <h2>11. Changes</h2>
+      <p>When this policy changes, we will update the date on this page. Material changes will be announced on the About page or on this page.</p>
+    </section>
+  </main>
+  <footer>
+    <a href="/about">系統介紹 / About</a> · <a href="/privacy">隱私政策 / Privacy</a> · <a href="/">didibox</a>
+  </footer>
+  <script>
+    function setLang(lang) {
+      document.documentElement.lang = lang === 'en' ? 'en' : 'zh-Hant';
+      document.getElementById('btnZh').classList.toggle('active', lang !== 'en');
+      document.getElementById('btnEn').classList.toggle('active', lang === 'en');
+    }
+    const q = new URLSearchParams(location.search).get('lang');
+    if (q === 'en') setLang('en');
+  </script>
+</body>
+</html>

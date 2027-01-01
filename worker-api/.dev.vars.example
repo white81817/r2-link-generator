@@ -1,0 +1,10 @@
+# 複製成 .dev.vars 後填本機測試用值。不要把正式通行碼寫進 Git。
+QUOTE_PASSWORD=test-user-pass
+QUOTE_ADMIN_PASSWORD=test-admin-pass
+PW_KAI=test-pm-pass
+REVIEWER_PASSWORD=test-reviewer-pass
+# 酷澎金鑰未申請前請留空，API 會安全停用
+# COUPANG_ACCESS_KEY=
+# COUPANG_SECRET_KEY=
+# COUPANG_VENDOR_ID=
+# RELAY_TOKEN=
