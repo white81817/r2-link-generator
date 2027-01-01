@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>didibox 導覽示意（非正式系統）</title>
+  <style>
+    :root {
+      --ink: #1f2933;
+      --muted: #5f6b76;
+      --line: #e5e7eb;
+      --bg: #f4f5f7;
+      --card: #fff;
+      --accent: #0f766e;
+      --warn: #b45309;
+      --danger: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.55;
+    }
+    .banner {
+      background: #7c2d12;
+      color: #fff;
+      padding: 10px 16px;
+      font-size: 14px;
+    }
+    .banner a { color: #fde68a; }
+    header {
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+      padding: 12px 16px 0;
+    }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; }
+    nav button {
+      border: 1px solid var(--line);
+      background: #fff;
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    main { max-width: 1080px; margin: 0 auto; padding: 16px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+    }
+    h2 { margin: 0 0 8px; font-size: 18px; }
+    h3 { margin: 14px 0 6px; font-size: 15px; }
+    p, li { font-size: 14px; }
+    .muted { color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 6px; vertical-align: top; }
+    .linkish {
+      color: var(--accent);
+      cursor: pointer;
+      text-decoration: underline;
+      background: none;
+      border: 0;
+      padding: 0;
+      font: inherit;
+    }
+    .pill {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: #ecfdf5;
+      color: #065f46;
+    }
+    .pill.warn { background: #fff7ed; color: var(--warn); }
+    .pill.bad { background: #fef2f2; color: var(--danger); }
+    .flow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      font-size: 13px;
+    }
+    .flow span {
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      border-radius: 8px;
+      padding: 4px 8px;
+    }
+    .hidden { display: none; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+    .stat { background: #f8fafc; border-radius: 10px; padding: 10px; }
+    .stat b { display: block; font-size: 20px; }
+    footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px; }
+  </style>
+</head>
+<body>
+  <div class="banner">
+    這是規劃用示意，假資料，不會連正式 didibox、不會改庫存或訂單。
+    完整說明見 <a href="erp-integration-plan.md">erp-integration-plan.md</a>。
+    正式導覽改版在 <a href="../index.html">didibox 工具</a>；這一頁仍只是示意。
+  </div>
+  <header>
+    <h1>didibox 營運系統 · 導覽示意</h1>
+    <div class="sub">七個大區。點品名、條碼、缺貨，可跳到相關頁。舊分頁都會收進對的大區。</div>
+    <nav id="nav"></nav>
+  </header>
+  <main>
+    <section id="view-home" class="view">
+      <div class="card">
+        <h2>今天建議先看這條鏈</h2>
+        <div class="flow">
+          <span>開發草稿</span>→
+          <span>採購單</span>→
+          <span>進貨入庫</span>→
+          <span>上架</span>→
+          <span>平台訂單</span>→
+          <span>配貨出貨</span>→
+          <span>庫存扣減</span>→
+          <span>建議補貨</span>→
+          <span>績效</span>
+        </div>
+        <p class="muted">下面數字是示意。正式站目前還沒有採購單、入庫與庫存流水。</p>
+        <div class="grid">
+          <div class="stat"><span class="muted">待配貨訂單</span><b>12</b></div>
+          <div class="stat"><span class="muted">缺貨品項</span><b>3</b></div>
+          <div class="stat"><span class="muted">在途採購</span><b>2</b></div>
+          <div class="stat"><span class="muted">待轉正式草稿</span><b>4</b></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>舊分頁會收到哪裡</h2>
+        <table>
+          <thead><tr><th>現在的分頁</th><th>之後的大區</th></tr></thead>
+          <tbody>
+            <tr><td>產品建立、複合商品</td><td>商品</td></tr>
+            <tr><td>平台訂單、訂單編號整理</td><td>訂單與出貨</td></tr>
+            <tr><td>刷庫存</td><td>庫存</td></tr>
+            <tr><td>1688 採購</td><td>採購進貨</td></tr>
+            <tr><td>選品／開發中、上架匯出</td><td>開發與上架</td></tr>
+            <tr><td>績效儀表板</td><td>績效</td></tr>
+            <tr><td>連結產生器、標籤、報價單</td><td>小工具</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="view-products" class="view hidden">
+      <div class="card">
+        <h2>商品</h2>
+        <p class="muted">同一份主檔。鑰匙優先用品項條碼。點規格可看庫存、在途與未出貨訂單。</p>
+        <table>
+          <thead><tr><th>條碼</th><th>商品</th><th>可賣</th><th>在途</th><th></th></tr></thead>
+          <tbody>
+            <tr>
+              <td><button class="linkish" data-go="sku" data-sku="BC-1001">BC-1001</button></td>
+              <td>露營摺疊桌　黑色</td>
+              <td>6</td>
+              <td>20</td>
+              <td><button class="linkish" data-go="sku" data-sku="BC-1001">打開主檔</button></td>
+            </tr>
+            <tr>
+              <td><button class="linkish" data-go="sku" data-sku="BC-2044">BC-2044</button></td>
+              <td>兒童圍欄　120cm</td>
+              <td>0</td>
+              <td>0</td>
+              <td><span class="pill bad">缺貨</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card hidden" id="sku-card">
+        <h2 id="sku-title">規格主檔</h2>
+        <p id="sku-body"></p>
+        <p>
+          <button class="linkish" data-go="stock">看庫存流水</button> ·
+          <button class="linkish" data-go="orders">看未出貨訂單</button> ·
+          <button class="linkish" data-go="purchase">看採購單</button>
+        </p>
+      </div>
+    </section>
+
+    <section id="view-orders" class="view hidden">
+      <div class="card">
+        <h2>訂單與出貨</h2>
+        <p class="muted">平台狀態只顯示。內部處理狀態依 PR #11。系統不改平台狀態。</p>
+        <table>
+          <thead><tr><th>平台</th><th>訂單號</th><th>品項</th><th>平台狀態</th><th>內部狀態</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>蝦皮</td>
+              <td>SP-10001</td>
+              <td><button class="linkish" data-go="sku" data-sku="BC-1001">BC-1001 摺疊桌</button></td>
+              <td>待出貨</td>
+              <td><span class="pill">可出貨</span></td>
+            </tr>
+            <tr>
+              <td>酷澎</td>
+              <td>CP-22001</td>
+              <td><button class="linkish" data-go="sku" data-sku="BC-2044">BC-2044 圍欄</button></td>
+              <td>INSTRUCT</td>
+              <td><span class="pill bad">缺貨</span> · <button class="linkish" data-go="replenish">建議補貨</button></td>
+            </tr>
+            <tr>
+              <td>mo+</td>
+              <td>MO-7788</td>
+              <td>尚未對到條碼</td>
+              <td>未出貨(未印單)</td>
+              <td><span class="pill warn">待比對</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="view-stock" class="view hidden">
+      <div class="card">
+        <h2>庫存</h2>
+        <p class="muted">之後每一筆進貨、出貨、調整、預留都會留底。過渡期仍與 USALE 對帳。</p>
+        <table>
+          <thead><tr><th>時間</th><th>條碼</th><th>類型</th><th>數量</th><th>單號</th></tr></thead>
+          <tbody>
+            <tr><td>今天 09:10</td><td>BC-1001</td><td>預留</td><td>−2</td><td>SP-10001</td></tr>
+            <tr><td>昨天 16:40</td><td>BC-1001</td><td>進貨</td><td>+20</td><td>PO-0312</td></tr>
+            <tr><td>昨天 11:02</td><td>BC-2044</td><td>出貨</td><td>−4</td><td>SP-09980</td></tr>
+          </tbody>
+        </table>
+        <p><button class="linkish" data-go="replenish">可賣為 0 的品項 → 建議補貨</button></p>
+      </div>
+    </section>
+
+    <section id="view-purchase" class="view hidden">
+      <div class="card">
+        <h2>採購進貨</h2>
+        <p class="muted">採購單是公司內部單據。1688 只做到加入進貨車；下單與付款維持人工。</p>
+        <table>
+          <thead><tr><th>採購單</th><th>廠商</th><th>狀態</th><th>品項</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>PO-0312</td>
+              <td>1688 示例廠</td>
+              <td>已入庫</td>
+              <td><button class="linkish" data-go="sku" data-sku="BC-1001">BC-1001 × 20</button></td>
+            </tr>
+            <tr>
+              <td>PO-0318</td>
+              <td>1688 示例廠</td>
+              <td>在途</td>
+              <td><button class="linkish" data-go="sku" data-sku="BC-1001">BC-1001 × 20</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div id="replenish-box" class="hidden">
+          <h3>建議補貨（示意）</h3>
+          <p>BC-2044 兒童圍欄：缺貨訂單 3、現有 0、在途 0 → 建議採購 10。</p>
+          <p><button class="linkish" data-go="purchase">產生採購單草稿 PO-0320</button></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-develop" class="view hidden">
+      <div class="card">
+        <h2>開發與上架</h2>
+        <p>草稿轉正式仍由人確認後取號。上架目前是匯出各平台 Excel。</p>
+        <table>
+          <thead><tr><th>草稿</th><th>狀態</th><th>下一步</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>兒童圍欄加高款</td>
+              <td>待核准</td>
+              <td>核准後帶入產品建立</td>
+            </tr>
+            <tr>
+              <td>摺疊桌</td>
+              <td>已轉正式 SH0S01001</td>
+              <td><button class="linkish" data-go="sku" data-sku="BC-1001">打開商品</button> · 匯出蝦皮／mo+</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="view-perf" class="view hidden">
+      <div class="card">
+        <h2>績效</h2>
+        <p>現況看月報、廣告與 USALE 庫存快照。出貨與庫存流水穩定後，再改對 didibox 自己的數字，過渡期兩套並陳。</p>
+        <div class="grid">
+          <div class="stat"><span class="muted">本月官網業績（示意）</span><b>128 萬</b></div>
+          <div class="stat"><span class="muted">廣告（示意）</span><b>21 萬</b></div>
+          <div class="stat"><span class="muted">滯銷率（示意）</span><b>18%</b></div>
+        </div>
+        <p><button class="linkish" data-go="sku" data-sku="BC-2044">從滯銷品項跳回商品主檔</button></p>
+      </div>
+    </section>
+
+    <section id="view-tools" class="view hidden">
+      <div class="card">
+        <h2>小工具</h2>
+        <ul>
+          <li>連結產生器：本機路徑轉 R2 圖片網址</li>
+          <li>標籤產生器：之後改讀共用商品庫，避免印到舊條碼</li>
+          <li>報價單：維持獨立，品項可從商品主檔帶入</li>
+          <li>訂單編號整理：收在訂單區當輔助工具</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+  <footer>示意頁 · 不呼叫任何 API · 不寫入任何資料</footer>
+  <script>
+    const AREAS = [
+      { id: 'home', label: '總覽' },
+      { id: 'products', label: '商品' },
+      { id: 'orders', label: '訂單與出貨' },
+      { id: 'stock', label: '庫存' },
+      { id: 'purchase', label: '採購進貨' },
+      { id: 'develop', label: '開發與上架' },
+      { id: 'perf', label: '績效' },
+      { id: 'tools', label: '小工具' },
+    ];
+    const SKUS = {
+      'BC-1001': { title: 'BC-1001　露營摺疊桌　黑色', body: '商品編號 SH0S01001。可賣 6、預留 2、在途 20。已匯出蝦皮與 mo+。' },
+      'BC-2044': { title: 'BC-2044　兒童圍欄　120cm', body: '商品編號 SH0S02044。可賣 0、在途 0。有缺貨訂單，可轉建議補貨。' },
+    };
+
+    const nav = document.getElementById('nav');
+    AREAS.forEach((area) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = area.label;
+      btn.dataset.area = area.id;
+      btn.addEventListener('click', () => show(area.id));
+      nav.appendChild(btn);
+    });
+
+    function show(id, extra) {
+      document.querySelectorAll('.view').forEach((el) => el.classList.add('hidden'));
+      const view = document.getElementById('view-' + id);
+      if (view) view.classList.remove('hidden');
+      nav.querySelectorAll('button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.area === id);
+      });
+      const skuCard = document.getElementById('sku-card');
+      if (skuCard) skuCard.classList.add('hidden');
+      const replenish = document.getElementById('replenish-box');
+      if (replenish) replenish.classList.add('hidden');
+      if (extra && extra.sku) openSku(extra.sku);
+      if (extra && extra.replenish && replenish) replenish.classList.remove('hidden');
+      history.replaceState(null, '', '#' + id);
+    }
+
+    function openSku(sku) {
+      const info = SKUS[sku];
+      if (!info) return;
+      show('products');
+      document.getElementById('sku-card').classList.remove('hidden');
+      document.getElementById('sku-title').textContent = info.title;
+      document.getElementById('sku-body').textContent = info.body;
+    }
+
+    document.body.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-go]');
+      if (!btn) return;
+      const go = btn.dataset.go;
+      if (go === 'sku') openSku(btn.dataset.sku);
+      else if (go === 'replenish') show('purchase', { replenish: true });
+      else show(go);
+    });
+
+    const hash = (location.hash || '#home').slice(1);
+    show(AREAS.some((a) => a.id === hash) ? hash : 'home');
+  </script>
+</body>
+</html>

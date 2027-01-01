@@ -34,7 +34,87 @@ await page.goto('http://127.0.0.1:8080/index.html?tab=alloc', { waitUntil: 'domc
 const redirected = await page.locator('#tab-porders').isVisible();
 const allocGone = await page.locator('#tab-alloc').count();
 check('舊的配貨分頁會轉到訂單頁', redirected && allocGone === 0, String(allocGone));
+
+await page.goto('http://127.0.0.1:8080/index.html', { waitUntil: 'domcontentloaded' });
+const areaLabels = await page.locator('.area-btn').allInnerTexts();
+check('首頁看得到七大區', ['商品', '訂單與出貨', '庫存', '採購進貨', '開發與上架', '績效', '小工具'].every((name) => areaLabels.includes(name)), areaLabels.join(','));
+
+const oldTabs = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688', 'dev-drafts', 'porders'];
+for (const tab of oldTabs) {
+  await page.goto('http://127.0.0.1:8080/index.html?tab=' + tab, { waitUntil: 'domcontentloaded' });
+  const visible = await page.locator('#tab-' + tab).isVisible();
+  const urlTab = await page.evaluate(() => new URLSearchParams(location.search).get('tab'));
+  check('舊網址 ?tab=' + tab + ' 仍可開啟', visible && urlTab === tab, urlTab);
+}
+
+await page.goto('http://127.0.0.1:8080/index.html?tab=porders', { waitUntil: 'domcontentloaded' });
+const ordersAreaActive = await page.locator('.area-btn[data-area="orders"]').evaluate((el) => el.classList.contains('active'));
+check('舊訂單網址會落在訂單與出貨', ordersAreaActive);
+
+await page.evaluate(() => switchTab('listing'));
+const listingShowsProduct = await page.locator('#tab-product').isVisible();
+const exportBar = await page.locator('#productExportBar').count();
+check('上架匯出仍使用產品建立頁', listingShowsProduct && exportBar === 1);
+
+await page.evaluate(() => applyReviewerMode(true));
+const reviewerAreas = await page.locator('.area-btn').evaluateAll((els) => els.filter((el) => el.style.display !== 'none').map((el) => el.dataset.area));
+check('審核只看得到商品、訂單、庫存大區', reviewerAreas.join(',') === 'products,orders,stock', reviewerAreas.join(','));
+await page.evaluate(() => switchTab('combo'));
+const reviewerCombo = await page.locator('#tab-combo').isVisible();
+const reviewerOrders = await page.locator('#tab-porders').isVisible();
+check('審核不能開複合商品，會回到訂單', !reviewerCombo && reviewerOrders);
+await page.evaluate(() => applyReviewerMode(false));
+
+await page.setViewportSize({ width: 390, height: 844 });
+await page.goto('http://127.0.0.1:8080/index.html?tab=product', { waitUntil: 'domcontentloaded' });
+const menuVisible = await page.locator('#erpMenuBtn').isVisible();
+await page.click('#erpMenuBtn');
+const drawerOpen = await page.locator('#erpDrawer.open').count();
+await page.locator('#erpDrawer button', { hasText: '訂單' }).first().click();
+const mobileOrders = await page.locator('#tab-porders').isVisible();
+check('手機可用選單切到訂單', menuVisible && drawerOpen === 1 && mobileOrders);
+await page.setViewportSize({ width: 1280, height: 800 });
+
 await page.evaluate(() => switchTab('product'));
+
+await page.route('https://didibox-api.adam-061.workers.dev/**', async (route) => {
+  const url = route.request().url();
+  if (url.includes('/api/platform-orders/detail')) {
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        order: { id: 1, platform: 'shopee', platformOrderNo: 'SP1', shopName: 'S', status: '待出貨', orderTime: '2027-01-01' },
+        items: [{ name: '摺疊桌', barcode: 'BC1', productCode: 'SH0S1', qty: 1, matchStatus: 'matched', matchedCode: 'SH0S01001', matchVia: '品項條碼' }],
+      }),
+    });
+  }
+  if (url.includes('/api/orders/process-log')) {
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ list: [] }) });
+  }
+  if (url.includes('/api/products/SH0S01001')) {
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: { code: 'SH0S01001', name: '摺疊桌', variants: [{ style: '黑', size: 'F', barcode: 'BC1' }] }, updatedAt: '2027-01-01T00:00:00.000Z' }),
+    });
+  }
+  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ list: [], items: {}, counts: {}, total: 0, role: 'user' }) });
+});
+await page.evaluate(async () => {
+  shareToken = 'test-user-pass';
+  switchTab('porders');
+  await showPlatformOrder('shopee', 'SP1');
+});
+const productLink = page.locator('#porderDetail button', { hasText: 'SH0S01001' });
+check('訂單明細已對到的品項可點商品編號', await productLink.count() === 1);
+await productLink.click();
+await page.waitForFunction(() => typeof pVal === 'function' && pVal('p_code') === 'SH0S01001');
+const openedCode = await page.evaluate(() => pVal('p_code'));
+const productTabOpen = await page.locator('#tab-product').isVisible();
+check('點訂單品項會打開對應商品', productTabOpen && openedCode === 'SH0S01001', openedCode);
+await page.unroute('https://didibox-api.adam-061.workers.dev/**');
+await page.screenshot({ path: '/opt/cursor/artifacts/erp-nav/17-order-item-product-link.png' });
 
 const parsed = await page.evaluate(() => parseVendorCode('規格\nhttps://detial.1688.com/offer/933370072634.html'));
 check('前端 detial 拼字會解出 offer', parsed.offerId === '933370072634', parsed.url);

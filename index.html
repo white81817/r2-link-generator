@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>工具箱</title>
+  <title>didibox</title>
 
   <!-- Label Generator 依賴套件 -->
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
@@ -20,35 +20,104 @@
     .hover\:ring-teal-400:hover { --tw-ring-color:#2dd4bf; box-shadow:0 0 0 2px #2dd4bf }
 
 
-    /* =================== 分頁導航 =================== */
-    .tab-nav {
-      display: flex;
-      border-bottom: 2px solid #e3e3e1;
-      background: #fff;
+    /* =================== 七大區導航 =================== */
+    .erp-shell {
       position: sticky;
       top: 0;
       z-index: 100;
+      background: #fff;
+      border-bottom: 2px solid #e3e3e1;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
     }
-    .tab-btn {
-      padding: 0.75em 1.5em;
-      font-size: 15px;
+    .erp-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px 0;
+    }
+    .erp-brand { font-weight: 700; font-size: 16px; color: #37352f; }
+    .erp-brand span { font-weight: 500; font-size: 12px; color: #6b7280; margin-left: 6px; }
+    .erp-menu-btn {
+      display: none;
+      border: 1px solid #d1d5db;
+      background: #fff;
+      border-radius: 8px;
+      padding: 8px 12px;
+      min-height: 40px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .erp-areas, .erp-subs {
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 6px 8px;
+      scrollbar-width: thin;
+    }
+    .erp-subs { padding-top: 0; padding-bottom: 8px; }
+    .area-btn, .tab-btn {
+      flex: 0 0 auto;
       border: none;
       background: none;
       cursor: pointer;
-      color: #888;
-      border-bottom: 3px solid transparent;
-      margin-bottom: -2px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-      transition: color 0.2s;
+      white-space: nowrap;
+      font-family: inherit;
       opacity: 1;
       width: auto;
       max-width: none;
     }
-    .tab-btn:hover { color: #37352f; opacity: 1; }
+    .area-btn {
+      padding: 8px 12px;
+      min-height: 40px;
+      border-radius: 8px;
+      font-size: 14px;
+      color: #4b5563;
+    }
+    .area-btn:hover { background: #f3f4f6; color: #111827; }
+    .area-btn.active { background: #0f766e; color: #fff; font-weight: 600; }
+    .tab-btn {
+      padding: 6px 12px;
+      min-height: 36px;
+      border-radius: 999px;
+      font-size: 13px;
+      color: #6b7280;
+      border: 1px solid transparent;
+    }
+    .tab-btn:hover { color: #37352f; background: #f3f4f6; }
     .tab-btn.active {
-      color: #37352f;
-      border-bottom-color: #37352f;
+      color: #0f766e;
+      background: #f0fdfa;
+      border-color: #99f6e4;
       font-weight: 600;
+    }
+    .erp-drawer {
+      display: none;
+      border-top: 1px solid #e5e7eb;
+      padding: 8px 12px 12px;
+      max-height: 70vh;
+      overflow: auto;
+      background: #fff;
+    }
+    .erp-drawer.open { display: block; }
+    .erp-drawer h3 { margin: 10px 0 4px; font-size: 12px; color: #6b7280; font-weight: 600; }
+    .erp-drawer button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: none;
+      padding: 10px 8px;
+      min-height: 44px;
+      font-size: 15px;
+      cursor: pointer;
+      border-radius: 8px;
+    }
+    .erp-drawer button:hover, .erp-drawer button.active { background: #f0fdfa; color: #0f766e; }
+    @media (max-width: 768px) {
+      .erp-menu-btn { display: inline-flex; align-items: center; }
+      .erp-brand span { display: none; }
     }
 
     /* =================== 連結產生器樣式 =================== */
@@ -212,10 +281,17 @@
 
     /* =================== 深色模式（連結產生器） =================== */
     @media (prefers-color-scheme: dark) {
-      .tab-nav { background: #191919; border-color: #373737; }
+      .erp-shell, .erp-drawer { background: #191919; border-color: #373737; }
+      .erp-brand { color: #e3e3e1; }
+      .erp-menu-btn { background: #191919; color: #e3e3e1; border-color: #373737; }
+      .area-btn { color: #9ca3af; }
+      .area-btn:hover { background: #2f2f2f; color: #e3e3e1; }
+      .area-btn.active { background: #0f766e; color: #fff; }
       .tab-btn { color: #888; }
-      .tab-btn:hover { color: #e3e3e1; }
-      .tab-btn.active { color: #e3e3e1; border-bottom-color: #e3e3e1; }
+      .tab-btn:hover { color: #e3e3e1; background: #2f2f2f; }
+      .tab-btn.active { color: #5eead4; background: #134e4a; border-color: #0f766e; }
+      .erp-drawer button { color: #e3e3e1; }
+      .erp-drawer button:hover, .erp-drawer button.active { background: #134e4a; color: #5eead4; }
       #tab-link { background: #191919; color: #e3e3e1; }
       #tab-link textarea { border-color: #373737; background: #191919; color: #e3e3e1; }
       #url-output { background: #2f2f2f; }
@@ -307,20 +383,37 @@
 <body>
   <div id="reviewerBanner">審核唯讀模式：只能查看平台訂單、商品與庫存，無法寫入或查看績效等內部資料。</div>
 
-  <!-- 分頁導航 -->
-  <div class="tab-nav">
-    <button class="tab-btn active" onclick="switchTab('link')">🔗 連結產生器</button>
-    <button class="tab-btn" onclick="switchTab('label')">🏷️ 標籤產生器</button>
-    <button class="tab-btn" onclick="switchTab('product')">📦 產品建立</button>
-    <button class="tab-btn" onclick="switchTab('combo')">🎁 複合商品</button>
-    <button class="tab-btn" onclick="switchTab('stock')">🔄 刷庫存</button>
-    <button class="tab-btn" onclick="switchTab('order')">📋 訂單編號整理</button>
-    <button class="tab-btn" onclick="switchTab('quote')">📝 報價單</button>
-    <button class="tab-btn" onclick="switchTab('perf')">📊 績效儀表板</button>
-    <button class="tab-btn" onclick="switchTab('po1688')">🛒 1688 採購</button>
-    <button class="tab-btn" onclick="switchTab('dev-drafts')">🔬 選品／開發中</button>
-    <button class="tab-btn" onclick="switchTab('porders')">📦 訂單</button>
-  </div>
+  <!-- 七大區導航。舊分頁都還在，只是收進對的大區。 -->
+  <header class="erp-shell">
+    <div class="erp-top">
+      <div class="erp-brand">didibox <span>商品、訂單、庫存、採購、開發、績效、小工具</span></div>
+      <button type="button" class="erp-menu-btn" id="erpMenuBtn" onclick="toggleErpMenu()" aria-expanded="false" aria-controls="erpDrawer">選單</button>
+    </div>
+    <nav class="erp-areas" id="erpAreas" aria-label="大區">
+      <button type="button" class="area-btn" data-area="products" onclick="switchArea('products')">商品</button>
+      <button type="button" class="area-btn" data-area="orders" onclick="switchArea('orders')">訂單與出貨</button>
+      <button type="button" class="area-btn" data-area="stock" onclick="switchArea('stock')">庫存</button>
+      <button type="button" class="area-btn" data-area="purchase" onclick="switchArea('purchase')">採購進貨</button>
+      <button type="button" class="area-btn" data-area="develop" onclick="switchArea('develop')">開發與上架</button>
+      <button type="button" class="area-btn" data-area="perf" onclick="switchArea('perf')">績效</button>
+      <button type="button" class="area-btn active" data-area="tools" onclick="switchArea('tools')">小工具</button>
+    </nav>
+    <nav class="erp-subs" id="erpSubs" aria-label="功能">
+      <button type="button" class="tab-btn" data-tab="product" data-area="products" onclick="switchTab('product')" style="display:none">📦 產品建立</button>
+      <button type="button" class="tab-btn" data-tab="combo" data-area="products" onclick="switchTab('combo')" style="display:none">🎁 複合商品</button>
+      <button type="button" class="tab-btn" data-tab="porders" data-area="orders" onclick="switchTab('porders')" style="display:none">📦 訂單</button>
+      <button type="button" class="tab-btn" data-tab="order" data-area="orders" onclick="switchTab('order')" style="display:none">📋 訂單編號整理</button>
+      <button type="button" class="tab-btn" data-tab="stock" data-area="stock" onclick="switchTab('stock')" style="display:none">🔄 刷庫存</button>
+      <button type="button" class="tab-btn" data-tab="po1688" data-area="purchase" onclick="switchTab('po1688')" style="display:none">🛒 1688 採購</button>
+      <button type="button" class="tab-btn" data-tab="dev-drafts" data-area="develop" onclick="switchTab('dev-drafts')" style="display:none">🔬 選品／開發中</button>
+      <button type="button" class="tab-btn" data-tab="listing" data-area="develop" onclick="switchTab('listing')" style="display:none">⬇ 上架匯出</button>
+      <button type="button" class="tab-btn" data-tab="perf" data-area="perf" onclick="switchTab('perf')" style="display:none">📊 績效儀表板</button>
+      <button type="button" class="tab-btn active" data-tab="link" data-area="tools" onclick="switchTab('link')">🔗 連結產生器</button>
+      <button type="button" class="tab-btn" data-tab="label" data-area="tools" onclick="switchTab('label')">🏷️ 標籤產生器</button>
+      <button type="button" class="tab-btn" data-tab="quote" data-area="tools" onclick="switchTab('quote')">📝 報價單</button>
+    </nav>
+    <div class="erp-drawer" id="erpDrawer" hidden></div>
+  </header>
 
   <!-- ========== 連結產生器 ========== -->
   <div id="tab-link">
@@ -574,34 +667,144 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
   <script>
     const TAB_IDS = ['link', 'label', 'product', 'combo', 'stock', 'order', 'quote', 'perf', 'po1688', 'dev-drafts', 'porders'];
     const REVIEWER_TABS = ['porders', 'product', 'stock'];
+    const TAB_ALIASES = { alloc: 'porders' };
+    const NAV_AREAS = [
+      { id: 'products', label: '商品', tabs: [
+        { id: 'product', label: '產品建立' },
+        { id: 'combo', label: '複合商品' },
+      ]},
+      { id: 'orders', label: '訂單與出貨', tabs: [
+        { id: 'porders', label: '訂單' },
+        { id: 'order', label: '訂單編號整理' },
+      ]},
+      { id: 'stock', label: '庫存', tabs: [
+        { id: 'stock', label: '刷庫存' },
+      ]},
+      { id: 'purchase', label: '採購進貨', tabs: [
+        { id: 'po1688', label: '1688 採購' },
+      ]},
+      { id: 'develop', label: '開發與上架', tabs: [
+        { id: 'dev-drafts', label: '選品／開發中' },
+        { id: 'listing', label: '上架匯出' },
+      ]},
+      { id: 'perf', label: '績效', tabs: [
+        { id: 'perf', label: '績效儀表板' },
+      ]},
+      { id: 'tools', label: '小工具', tabs: [
+        { id: 'link', label: '連結產生器' },
+        { id: 'label', label: '標籤產生器' },
+        { id: 'quote', label: '報價單' },
+      ]},
+    ];
+    let currentNavTab = 'link';
+    let currentNavArea = 'tools';
     function isReviewerMode() {
       return document.body.classList.contains('reviewer-mode');
     }
+    function resolveNavTab(tab) {
+      if (!tab) return '';
+      return TAB_ALIASES[tab] || tab;
+    }
+    function panelForTab(tab) {
+      return tab === 'listing' ? 'product' : tab;
+    }
+    function isKnownNavTab(tab) {
+      return tab === 'listing' || TAB_IDS.includes(tab);
+    }
+    function areaForTab(tab) {
+      if (tab === 'listing') return 'develop';
+      const found = NAV_AREAS.find(area => area.tabs.some(item => item.id === tab));
+      return found ? found.id : 'tools';
+    }
+    function navTabAllowed(tab) {
+      if (!isReviewerMode()) return isKnownNavTab(tab);
+      return REVIEWER_TABS.includes(panelForTab(tab)) && tab !== 'listing' && tab !== 'combo';
+    }
+    function renderErpNav() {
+      document.querySelectorAll('.area-btn').forEach(function(btn) {
+        const area = NAV_AREAS.find(item => item.id === btn.dataset.area);
+        const visible = !!(area && area.tabs.some(item => navTabAllowed(item.id)));
+        btn.style.display = visible ? '' : 'none';
+        btn.classList.toggle('active', visible && btn.dataset.area === currentNavArea);
+      });
+      document.querySelectorAll('.tab-btn').forEach(function(btn) {
+        const allowed = navTabAllowed(btn.dataset.tab);
+        const inArea = btn.dataset.area === currentNavArea;
+        btn.style.display = (allowed && inArea) ? '' : 'none';
+        btn.classList.toggle('active', allowed && btn.dataset.tab === currentNavTab);
+      });
+      const drawer = document.getElementById('erpDrawer');
+      if (drawer && drawer.classList.contains('open')) fillErpDrawer();
+    }
+    function fillErpDrawer() {
+      const drawer = document.getElementById('erpDrawer');
+      if (!drawer) return;
+      drawer.innerHTML = NAV_AREAS.map(function(area) {
+        const tabs = area.tabs.filter(item => navTabAllowed(item.id));
+        if (!tabs.length) return '';
+        return '<h3>' + area.label + '</h3>' + tabs.map(function(item) {
+          const active = item.id === currentNavTab ? ' active' : '';
+          return '<button type="button" class="' + active.trim() + '" onclick="switchTab(\'' + item.id + '\')">' + item.label + '</button>';
+        }).join('');
+      }).join('');
+    }
+    function toggleErpMenu() {
+      const drawer = document.getElementById('erpDrawer');
+      const btn = document.getElementById('erpMenuBtn');
+      if (!drawer) return;
+      const open = !drawer.classList.contains('open');
+      drawer.classList.toggle('open', open);
+      drawer.hidden = !open;
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) fillErpDrawer();
+    }
+    function closeErpMenu() {
+      const drawer = document.getElementById('erpDrawer');
+      const btn = document.getElementById('erpMenuBtn');
+      if (!drawer) return;
+      drawer.classList.remove('open');
+      drawer.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+    function switchArea(areaId) {
+      const area = NAV_AREAS.find(item => item.id === areaId);
+      if (!area) return;
+      const first = area.tabs.find(item => navTabAllowed(item.id));
+      if (first) switchTab(first.id);
+    }
     function switchTab(tab) {
-      if (tab === 'alloc') tab = 'porders';
-      if (isReviewerMode() && !REVIEWER_TABS.includes(tab)) tab = 'porders';
+      tab = resolveNavTab(tab);
+      if (!isKnownNavTab(tab)) return;
+      if (isReviewerMode() && !navTabAllowed(tab)) tab = 'porders';
+      const panel = panelForTab(tab);
       TAB_IDS.forEach(id => {
-        document.getElementById('tab-' + id).style.display = (id === tab) ? 'block' : 'none';
+        const el = document.getElementById('tab-' + id);
+        if (el) el.style.display = (id === panel) ? 'block' : 'none';
       });
-      document.querySelectorAll('.tab-btn').forEach(function(btn, i) {
-        btn.classList.toggle('active', TAB_IDS[i] === tab);
-      });
+      currentNavTab = tab;
+      currentNavArea = areaForTab(tab);
+      renderErpNav();
+      closeErpMenu();
       const url = new URL(location.href);
       url.searchParams.set('tab', tab);
       history.replaceState(null, '', url);
-      if (tab === 'combo' && typeof initComboTab === 'function') initComboTab();
-      if (tab === 'quote' && typeof initQuoteTab === 'function') initQuoteTab();
-      if (tab === 'perf'  && typeof initPerfTab  === 'function') initPerfTab();
-      if (tab === 'dev-drafts' && typeof initDevDraftsTab === 'function') initDevDraftsTab();
-      if (tab === 'porders' && typeof initPlatformOrdersTab === 'function') initPlatformOrdersTab();
-      if (tab === 'stock' && typeof renderReviewerStock === 'function') renderReviewerStock();
+      if (panel === 'combo' && typeof initComboTab === 'function') initComboTab();
+      if (panel === 'quote' && typeof initQuoteTab === 'function') initQuoteTab();
+      if (panel === 'perf'  && typeof initPerfTab  === 'function') initPerfTab();
+      if (panel === 'dev-drafts' && typeof initDevDraftsTab === 'function') initDevDraftsTab();
+      if (panel === 'porders' && typeof initPlatformOrdersTab === 'function') initPlatformOrdersTab();
+      if (panel === 'stock' && typeof renderReviewerStock === 'function') renderReviewerStock();
+      if (tab === 'listing') {
+        const bar = document.getElementById('productExportBar');
+        if (bar) setTimeout(function() { bar.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 0);
+      }
     }
 
     document.addEventListener('DOMContentLoaded', function() {
       const params = new URLSearchParams(location.search);
-      const tab = params.get('tab');
-      if (tab === 'alloc') switchTab('porders');
-      else if (tab && TAB_IDS.includes(tab)) switchTab(tab);
+      const tab = resolveNavTab(params.get('tab'));
+      if (tab && isKnownNavTab(tab)) switchTab(tab);
+      else renderErpNav();
     });
   </script>
 
@@ -2492,7 +2695,7 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       </div>
 
       <!-- 匯出按鈕 -->
-      <div class="flex flex-wrap gap-3 pb-8">
+      <div id="productExportBar" class="flex flex-wrap gap-3 pb-8">
         <button onclick="manualSave()" class="bg-indigo-600 text-white px-6 py-2 rounded-lg hover:bg-indigo-700 font-medium">
           💾 儲存
         </button>
@@ -4782,18 +4985,15 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
 
     function applyReviewerMode(on) {
       document.body.classList.toggle('reviewer-mode', !!on);
-      document.querySelectorAll('.tab-btn').forEach(function(btn, i) {
-        const id = TAB_IDS[i];
-        btn.style.display = (!on || REVIEWER_TABS.includes(id)) ? '' : 'none';
-      });
       const banner = document.getElementById('reviewerBanner');
       if (banner) banner.style.display = on ? 'block' : 'none';
       if (on) {
-        const current = new URLSearchParams(location.search).get('tab');
-        switchTab(REVIEWER_TABS.includes(current) ? current : 'porders');
+        const current = resolveNavTab(new URLSearchParams(location.search).get('tab'));
+        switchTab(REVIEWER_TABS.includes(panelForTab(current)) && current !== 'listing' ? current : 'porders');
         lockReviewerProductForm(true);
       } else {
         lockReviewerProductForm(false);
+        renderErpNav();
       }
     }
 
@@ -5037,6 +5237,25 @@ Z:\ColorFan\涼倍速\01.jpg, Z:\ColorFan\涼倍速\02.jpg"></textarea>
       loadedBaseUpdatedAt = data.updatedAt || '';
       renderSharedList();
       await appendComboRowsFor(data.data || {});
+    }
+
+    async function openMatchedProduct(code) {
+      code = String(code || '').trim();
+      if (!code) return;
+      switchTab('product');
+      if (!shareToken) {
+        const pwd = document.getElementById('sharePassword');
+        if (pwd) pwd.focus();
+        setShareStatus('請先連線共用商品庫，才能從訂單打開商品', 'text-orange-600');
+        return;
+      }
+      const { ok, data } = await shareApi(`/api/products/${encodeURIComponent(code)}`);
+      if (!ok) { alert('讀取失敗：' + (data.error || '找不到這個商品')); return; }
+      applyProductData(data.data);
+      loadedBaseUpdatedAt = data.updatedAt || '';
+      renderSharedList();
+      await appendComboRowsFor(data.data || {});
+      if (isReviewerMode()) lockReviewerProductForm(true);
     }
 
     // 儲存到共用庫；偵測到別人已改過會先問過再決定是否覆蓋
@@ -9766,13 +9985,22 @@ ${co.bank?`<div class="bank">
         <table class="w-full text-sm"><thead><tr class="bg-gray-50">
           <th class="text-left px-2 py-1">品名</th><th class="text-left px-2 py-1">條碼</th><th class="text-left px-2 py-1">貨號</th>
           <th class="text-right px-2 py-1">數量</th><th class="text-left px-2 py-1">對應</th></tr></thead><tbody>
-          ${items.map((it) => `<tr class="border-t">
-            <td class="px-2 py-1">${escHtml(it.name || '')}</td>
+          ${items.map((it) => {
+            const matched = it.matchStatus === 'matched' && it.matchedCode;
+            const nameHtml = matched
+              ? `<button type="button" class="text-teal-700 underline" onclick="openMatchedProduct('${escAttr(it.matchedCode)}')">${escHtml(it.name || it.matchedCode)}</button>`
+              : escHtml(it.name || '');
+            const matchHtml = matched
+              ? `<button type="button" class="text-teal-700 underline" onclick="openMatchedProduct('${escAttr(it.matchedCode)}')">${escHtml(it.matchedCode)}</button> / ${escHtml(it.matchVia || '')}`
+              : escHtml(it.matchReason || '未對應');
+            return `<tr class="border-t">
+            <td class="px-2 py-1">${nameHtml}</td>
             <td class="px-2 py-1 font-mono">${escHtml(it.barcode || '')}</td>
             <td class="px-2 py-1 font-mono">${escHtml(it.productCode || '')}</td>
             <td class="px-2 py-1 text-right">${it.qty || 0}</td>
-            <td class="px-2 py-1 ${it.matchStatus === 'matched' ? 'text-green-700' : 'text-orange-600'}">${escHtml(it.matchStatus === 'matched' ? ((it.matchedCode || '') + ' / ' + (it.matchVia || '')) : (it.matchReason || '未對應'))}</td>
-          </tr>`).join('')}
+            <td class="px-2 py-1 ${matched ? 'text-green-700' : 'text-orange-600'}">${matchHtml}</td>
+          </tr>`;
+          }).join('')}
         </tbody></table>
         <h3 class="font-semibold mt-3 mb-1">處理紀錄</h3>
         ${logs.map((row) => `<div class="text-xs text-gray-600">${escHtml(row.created_at || '')} · ${escHtml(row.actor || '')} · ${escHtml(row.from_status || '（無）')} → ${escHtml(row.to_status || '')} · ${escHtml(row.note || '')}</div>`).join('') || '<div class="text-xs text-gray-400">尚無紀錄</div>'}`;
