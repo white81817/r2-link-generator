@@ -6,6 +6,7 @@ const API = process.env.TEST_API || 'http://127.0.0.1:8799';
 const USER = process.env.QUOTE_PASSWORD || 'test-user-pass';
 const ADMIN = process.env.QUOTE_ADMIN_PASSWORD || 'test-admin-pass';
 const PM = process.env.PW_KAI || 'test-pm-pass';
+const REVIEWER = process.env.REVIEWER_PASSWORD || 'test-reviewer-pass';
 
 async function req(path, { method = 'GET', token, body } = {}) {
   const res = await fetch(API + path, {
@@ -39,8 +40,9 @@ function check(name, cond, extra) {
 }
 
 const health = await req('/api/health');
-check('health drafts version', health.data.version === '2026-12-28-dev-drafts-v1', health.data.version);
+check('health drafts version', health.data.version === '2027-01-01-shopee-prep-v1', health.data.version);
 check('health 含 dev-drafts', Array.isArray(health.data.features) && health.data.features.includes('dev-drafts'), JSON.stringify(health.data.features));
+check('health 含 platform-orders', Array.isArray(health.data.features) && health.data.features.includes('platform-orders'), JSON.stringify(health.data.features));
 
 const cacheNoAuth = await req('/api/cache?key=product:list');
 check('B3 GET /api/cache 未授權', cacheNoAuth.status === 401, String(cacheNoAuth.status));
@@ -199,6 +201,110 @@ const draftDeleted = await req('/api/dev-drafts/' + draftId, { method: 'DELETE',
 check('刪除草稿成功', draftDeleted.ok, String(draftDeleted.status));
 const draftGone = await req('/api/dev-drafts/' + draftId, { token: ADMIN });
 check('刪除後讀不到草稿', draftGone.status === 404, String(draftGone.status));
+
+await req('/api/products/SH0S000400', {
+  method: 'PUT', token: USER,
+  body: { data: { code: 'SH0S000400', name: '條碼商品', variants: [{ style: 'F', size: 'F', barcode: 'POBC1', wholesale: 1 }] } },
+});
+await req('/api/products/SH0S000500', {
+  method: 'PUT', token: USER,
+  body: { data: { code: 'SH0S000500', name: '無條碼商品', variants: [{ style: 'F', size: 'F', barcode: '', wholesale: 1 }] } },
+});
+
+const importNoAuth = await req('/api/platform-orders/import', { method: 'POST', body: { orders: [] } });
+check('平台訂單匯入未授權 401', importNoAuth.status === 401, String(importNoAuth.status));
+const importUser = await req('/api/platform-orders/import', {
+  method: 'POST', token: USER,
+  body: { platform: 'shopee', orders: [{ platformOrderNo: 'NOPE', items: [] }] },
+});
+check('一般通行碼不能匯入平台訂單', importUser.status === 401, String(importUser.status));
+const importReviewer = await req('/api/platform-orders/import', {
+  method: 'POST', token: REVIEWER,
+  body: { platform: 'shopee', orders: [{ platformOrderNo: 'NOPE', items: [] }] },
+});
+check('審核帳號不能匯入平台訂單', importReviewer.status === 401, String(importReviewer.status));
+
+const imported = await req('/api/platform-orders/import', {
+  method: 'POST', token: ADMIN,
+  body: {
+    platform: 'shopee',
+    source: 'usale',
+    importedBy: 'tester',
+    orders: [{
+      shopId: 'shop-1',
+      shopName: 'SHANER',
+      platformOrderNo: 'SPTEST001',
+      status: '已出貨',
+      orderTime: '2027-01-01T10:00:00+08:00',
+      amount: 199,
+      buyerName: '不該寫入',
+      phone: '0911111111',
+      items: [
+        { barcode: 'POBC1', productCode: 'WRONG', name: '條碼品', qty: 1, price: 99 },
+        { barcode: 'MISSING', productCode: 'SH0S000500', name: '條碼對不到', qty: 1, price: 50 },
+        { barcode: '', productCode: 'SH0S000500', name: '貨號品', qty: 2, price: 25 },
+      ],
+    }],
+  },
+});
+check('管理員可匯入平台訂單', imported.ok && imported.data.upserted === 1, JSON.stringify(imported.data));
+check('匯入後未對應品項有列出', (imported.data.unmatched || []).some((x) => x.barcode === 'MISSING'), JSON.stringify(imported.data.unmatched));
+
+const listedOrders = await req('/api/platform-orders?platform=shopee&shop=SHANER&status=' + encodeURIComponent('已出貨'), { token: USER });
+check('可依平台／店／狀態查訂單', listedOrders.ok && (listedOrders.data.list || []).some((o) => o.platformOrderNo === 'SPTEST001'), JSON.stringify(listedOrders.data.list));
+const listedReviewer = await req('/api/platform-orders?platform=shopee', { token: REVIEWER });
+check('審核帳號可查平台訂單', listedReviewer.ok && (listedReviewer.data.list || []).some((o) => o.platformOrderNo === 'SPTEST001'), String(listedReviewer.status));
+
+const detail = await req('/api/platform-orders/detail?platform=shopee&orderNo=SPTEST001', { token: REVIEWER });
+const orderItems = (detail.data && detail.data.items) || [];
+check('明細含對應結果', detail.ok && orderItems.length === 3, JSON.stringify(orderItems.map((i) => i.matchStatus)));
+check('有條碼對到正確商品', orderItems[0] && orderItems[0].matchStatus === 'matched' && orderItems[0].matchedCode === 'SH0S000400', JSON.stringify(orderItems[0]));
+check('條碼對不到不改用貨號', orderItems[1] && orderItems[1].matchStatus === 'unmatched', JSON.stringify(orderItems[1]));
+check('沒有條碼才用貨號', orderItems[2] && orderItems[2].matchStatus === 'matched' && orderItems[2].matchedCode === 'SH0S000500', JSON.stringify(orderItems[2]));
+
+const unmatched = await req('/api/platform-orders/unmatched?platform=shopee', { token: REVIEWER });
+check('未對應清單含對不到的條碼', unmatched.ok && (unmatched.data.list || []).some((x) => x.barcode === 'MISSING'), JSON.stringify(unmatched.data.list));
+
+const reviewerProducts = await req('/api/products', { token: REVIEWER });
+check('審核帳號可讀商品清單', reviewerProducts.ok && reviewerProducts.data.role === 'reviewer', JSON.stringify({ status: reviewerProducts.status, role: reviewerProducts.data.role }));
+const reviewerItems = await req('/api/products/items', { token: REVIEWER });
+check('審核帳號可讀庫存品項', reviewerItems.ok, String(reviewerItems.status));
+const reviewerWrite = await req('/api/products/SH0S000400', {
+  method: 'PUT', token: REVIEWER,
+  body: { data: { code: 'SH0S000400', name: '不該寫入', variants: [{ style: 'F', size: 'F' }] } },
+});
+check('審核帳號不能寫商品', reviewerWrite.status === 401, String(reviewerWrite.status));
+const reviewerPerf = await req('/api/performance', { token: REVIEWER });
+check('審核帳號不能看績效', reviewerPerf.status === 401, String(reviewerPerf.status));
+const reviewerQuotes = await req('/api/quotes', { token: REVIEWER });
+check('審核帳號不能看報價', reviewerQuotes.status === 401, String(reviewerQuotes.status));
+const reviewerDrafts = await req('/api/dev-drafts', { token: REVIEWER });
+check('審核帳號不能看選品草稿', reviewerDrafts.status === 401, String(reviewerDrafts.status));
+
+const coupangStatus = await req('/api/coupang/status', { token: ADMIN });
+check('未設金鑰時酷澎狀態為停用', coupangStatus.ok && coupangStatus.data.enabled === false, JSON.stringify(coupangStatus.data));
+const coupangOrders = await req('/api/coupang/orders?createdAtFrom=2027-01-01%2B08:00&createdAtTo=2027-01-02%2B08:00&status=INSTRUCT', { token: ADMIN });
+check('未設金鑰時酷澎訂單查詢停用', coupangOrders.status === 503, String(coupangOrders.status));
+const coupangReviewer = await req('/api/coupang/orders?createdAtFrom=2027-01-01%2B08:00&createdAtTo=2027-01-02%2B08:00', { token: REVIEWER });
+check('審核帳號不能查酷澎 API', coupangReviewer.status === 401, String(coupangReviewer.status));
+
+const upsertAgain = await req('/api/platform-orders/import', {
+  method: 'POST', token: ADMIN,
+  body: {
+    platform: 'shopee',
+    orders: [{
+      shopName: 'SHANER',
+      platformOrderNo: 'SPTEST001',
+      status: '取消中',
+      orderTime: '2027-01-01T10:00:00+08:00',
+      items: [{ barcode: 'POBC1', productCode: 'SH0S000400', name: '條碼品', qty: 1 }],
+    }],
+  },
+});
+check('同一平台訂單號會更新', upsertAgain.ok && upsertAgain.data.upserted === 1, JSON.stringify(upsertAgain.data));
+const afterUpdate = await req('/api/platform-orders/detail?platform=shopee&orderNo=SPTEST001', { token: ADMIN });
+check('更新後狀態已改', afterUpdate.data.order && afterUpdate.data.order.status === '取消中', JSON.stringify(afterUpdate.data.order));
+check('更新後明細被取代', (afterUpdate.data.items || []).length === 1, String((afterUpdate.data.items || []).length));
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

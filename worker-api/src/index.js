@@ -14,6 +14,25 @@ import {
   normalizeDevDraft,
   validateDevDraftInput,
 } from './lib/dev-draft.js';
+import {
+  validateQuoteToken,
+  validateProductToken,
+  validateCatalogReadToken,
+  validateOwnerToken,
+  validatePerfToken,
+} from './lib/auth.js';
+import {
+  validateImportPayload,
+  normalizeOrder,
+  matchOrderItems,
+  buildLookupFromItems,
+  loadProductItems,
+  upsertPlatformOrder,
+  buildOrderListQuery,
+  orderRowToJson,
+  itemRowToJson,
+} from './lib/platform-orders.js';
+import { coupangConfigStatus, listCoupangOrders } from './lib/coupang.js';
 
 export { ProductIndex };
 
@@ -49,7 +68,8 @@ function corsHeaders(origin) {
       'Access-Control-Max-Age': '86400',
     };
   }
-  if (!ALLOWED_ORIGINS.includes(origin)) return {};
+  const pagesPreview = /^https:\/\/[a-z0-9-]+\.r2-link-generator\.pages\.dev$/.test(origin);
+  if (!ALLOWED_ORIGINS.includes(origin) && !pagesPreview) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -64,8 +84,8 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2026-12-28-dev-drafts-v1',
-  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts'],
+  version: '2027-01-01-shopee-prep-v1',
+  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang'],
   timestamp: new Date().toISOString(),
 }));
 
@@ -580,28 +600,8 @@ app.post('/api/gen-mamilove-update', async (c) => {
 });
 
 // ── Quote helpers ─────────────────────────────────────────────────────────────
-// 需在 Cloudflare 設定兩組 secret：QUOTE_PASSWORD（業務）、QUOTE_ADMIN_PASSWORD（主管）
-function validateQuoteToken(token, env) {
-  if (!token) return null;
-  if (env.QUOTE_ADMIN_PASSWORD && token === env.QUOTE_ADMIN_PASSWORD) return 'admin';
-  if (env.QUOTE_PASSWORD && token === env.QUOTE_PASSWORD) return 'user';
-  return null;
-}
-
-// 產品建立（共用商品庫 / 1688 SKU 查詢）用的驗證：
-// 除了報價單那兩組通行碼，四位 PM 的個人通行碼（PW_*）也可通行，權限視為一般使用者。
-// 報價單本身仍只認 QUOTE_PASSWORD / QUOTE_ADMIN_PASSWORD，不受影響。
-// 注意：PW_* 不再能存取績效儀表板，但在此仍可存取產品建立功能。
-function validateProductToken(token, env) {
-  const quoteRole = validateQuoteToken(token, env);
-  if (quoteRole) return quoteRole;
-  // PW_* 個人通行碼：可存取產品建立，但不再能存取績效儀表板
-  for (const pm of ['Peter', 'Yuki', 'Kai', 'Patty']) {
-    const pw = env['PW_' + pm.toUpperCase()];
-    if (pw && token === pw) return 'user';
-  }
-  return null;
-}
+// 需在 Cloudflare 設定 secret：QUOTE_PASSWORD（業務）、QUOTE_ADMIN_PASSWORD（主管）
+// 審核唯讀帳號：REVIEWER_PASSWORD。驗證函式見 ./lib/auth.js
 
 // POST /api/quotes/auth  body: { password }
 app.post('/api/quotes/auth', async (c) => {
@@ -748,7 +748,7 @@ function mergeItems(map, code, data) {
 
 // GET /api/products — 取得商品摘要清單
 app.get('/api/products', async (c) => {
-  const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
+  const role = validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env);
   if (!role) return c.json({ error: '未授權' }, 401);
 
   try {
@@ -763,7 +763,7 @@ app.get('/api/products', async (c) => {
 // 全部走共用庫之後，像複合商品匯入這種要一次讀很多商品完整資料的流程，
 // 逐筆 GET 會變成上百趟往返，這裡一次拿回來。
 app.post('/api/products/batch-get', async (c) => {
-  if (!validateProductToken(c.req.header('X-Quote-Token'), c.env)) return c.json({ error: '未授權' }, 401);
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) return c.json({ error: '未授權' }, 401);
   let body;
   try { body = await c.req.json(); } catch { return c.json({ error: '無法解析 JSON' }, 400); }
   const codes = Array.isArray(body && body.codes) ? body.codes.slice(0, 100) : null;
@@ -782,7 +782,7 @@ app.post('/api/products/batch-get', async (c) => {
 
 // GET /api/products/items — 品項索引（品項條碼 → 商品編號／批價／重量），複合商品比對成員用
 app.get('/api/products/items', async (c) => {
-  if (!validateProductToken(c.req.header('X-Quote-Token'), c.env)) return c.json({ error: '未授權' }, 401);
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) return c.json({ error: '未授權' }, 401);
   try {
     const got = await indexFetch(c.env, '/items');
     if (got.ok) return c.json({ ok: true, count: got.data.count || 0, items: got.data.items || {} });
@@ -794,7 +794,7 @@ app.get('/api/products/items', async (c) => {
 
 // GET /api/products/:code — 取得單一商品完整資料
 app.get('/api/products/:code', async (c) => {
-  const role = validateProductToken(c.req.header('X-Quote-Token'), c.env);
+  const role = validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env);
   if (!role) return c.json({ error: '未授權' }, 401);
 
   const code = canonicalProductCode(c.req.param('code'));
@@ -1599,13 +1599,6 @@ app.delete('/api/1688/skus', async (c) => {
 const PERF_KEY = 'perf:data';
 const PERF_PMS = ['Peter', 'Yuki', 'Kai', 'Patty'];
 
-// 績效儀表板驗證：僅 QUOTE_ADMIN_PASSWORD 可通過，回傳 { role:'owner' }；其餘回傳 null。
-function validatePerfToken(token, env) {
-  if (!token) return null;
-  if (env.QUOTE_ADMIN_PASSWORD && token === env.QUOTE_ADMIN_PASSWORD) return { role: 'owner' };
-  return null;
-}
-
 async function readPerf(env) {
   const raw = await env.CACHE.get(PERF_KEY);
   if (!raw) return { months: {} };
@@ -2117,6 +2110,226 @@ app.delete('/api/dev-drafts/:id', async (c) => {
 
   await c.env.CACHE.delete(DEV_DRAFT_PREFIX + id);
   return c.json({ ok: true });
+});
+
+// ── 平台訂單 ──────────────────────────────────────────────────────────────────
+function ordersDb(env) {
+  return env.ORDERS_DB || null;
+}
+
+function dbMissing(c) {
+  return c.json({ error: '平台訂單資料庫尚未綁定，請先建立 D1 並套用 migration' }, 503);
+}
+
+app.post('/api/auth/session', async (c) => {
+  let body;
+  try { body = await c.req.json(); }
+  catch { return c.json({ error: '無法解析 JSON' }, 400); }
+  const token = body && (body.password || body.token);
+  const role = validateCatalogReadToken(token, c.env);
+  if (!role) return c.json({ error: '密碼錯誤' }, 401);
+  return c.json({ role, readonly: role === 'reviewer' });
+});
+
+app.post('/api/platform-orders/import', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+
+  let body;
+  try { body = await c.req.json(); }
+  catch { return c.json({ error: '無法解析 JSON' }, 400); }
+  const err = validateImportPayload(body);
+  if (err) return c.json({ error: err }, 400);
+
+  const startedAt = new Date().toISOString();
+  const lookup = buildLookupFromItems(await loadProductItems(c.env));
+  const fallbackPlatform = body.platform;
+  const source = String(body.source || '').trim();
+  const actor = String(body.importedBy || body.actor || '').trim().slice(0, 40);
+  let upserted = 0;
+  let failed = 0;
+  let unmatchedItems = 0;
+  const unmatched = [];
+  const errors = [];
+
+  for (const raw of body.orders) {
+    try {
+      const order = normalizeOrder(raw, fallbackPlatform);
+      if (source && !order.source) order.source = source;
+      const matched = matchOrderItems(order.items, lookup);
+      const result = await upsertPlatformOrder(db, order, matched, startedAt);
+      upserted += 1;
+      unmatchedItems += result.unmatchedCount;
+      matched.forEach((item, idx) => {
+        if (item.matchStatus !== 'matched') {
+          unmatched.push({
+            platform: order.platform,
+            platformOrderNo: order.platformOrderNo,
+            lineNo: item.lineNo || idx + 1,
+            productCode: item.productCode,
+            barcode: item.barcode,
+            name: item.name,
+            reason: item.matchReason,
+          });
+        }
+      });
+    } catch (e) {
+      failed += 1;
+      errors.push(String(e && e.message ? e.message : e));
+    }
+  }
+
+  const finishedAt = new Date().toISOString();
+  await db.prepare(`
+    INSERT INTO platform_order_sync_log (
+      platform, source, started_at, finished_at, order_count, upserted, failed, unmatched_items, error, actor
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(
+    String(fallbackPlatform || ''),
+    source,
+    startedAt,
+    finishedAt,
+    body.orders.length,
+    upserted,
+    failed,
+    unmatchedItems,
+    errors.slice(0, 5).join('; '),
+    actor,
+  ).run();
+
+  return c.json({
+    ok: failed === 0,
+    upserted,
+    failed,
+    unmatchedItems,
+    unmatched,
+    errors,
+    syncedAt: finishedAt,
+  });
+});
+
+app.get('/api/platform-orders', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+
+  const q = buildOrderListQuery({
+    platform: c.req.query('platform'),
+    shop: c.req.query('shop'),
+    status: c.req.query('status'),
+    from: c.req.query('from'),
+    to: c.req.query('to'),
+    unmatched: c.req.query('unmatched'),
+    q: c.req.query('q'),
+    page: c.req.query('page'),
+    pageSize: c.req.query('pageSize'),
+  });
+  const countRow = await db.prepare(`SELECT COUNT(*) AS n FROM platform_orders ${q.whereSql}`).bind(...q.binds).first();
+  const list = await db.prepare(
+    `SELECT * FROM platform_orders ${q.whereSql} ORDER BY order_time DESC, id DESC LIMIT ? OFFSET ?`,
+  ).bind(...q.binds, q.pageSize, q.offset).all();
+
+  return c.json({
+    ok: true,
+    total: countRow ? countRow.n : 0,
+    page: q.page,
+    pageSize: q.pageSize,
+    list: (list.results || []).map(orderRowToJson),
+  });
+});
+
+app.get('/api/platform-orders/unmatched', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  const platform = String(c.req.query('platform') || '').trim().toLowerCase();
+  const binds = [];
+  let sql = `SELECT * FROM platform_order_items WHERE match_status != 'matched'`;
+  if (platform) { sql += ' AND platform = ?'; binds.push(platform); }
+  sql += ' ORDER BY id DESC LIMIT 200';
+  const rows = await db.prepare(sql).bind(...binds).all();
+  return c.json({ ok: true, list: (rows.results || []).map((row) => ({
+    ...itemRowToJson(row),
+    platform: row.platform,
+    platformOrderNo: row.platform_order_no,
+  })) });
+});
+
+app.get('/api/platform-orders/sync-logs', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  const rows = await db.prepare(
+    'SELECT * FROM platform_order_sync_log ORDER BY id DESC LIMIT 50',
+  ).all();
+  return c.json({ ok: true, list: rows.results || [] });
+});
+
+app.get('/api/platform-orders/detail', async (c) => {
+  if (!validateCatalogReadToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const db = ordersDb(c.env);
+  if (!db) return dbMissing(c);
+  const platform = String(c.req.query('platform') || '').trim().toLowerCase();
+  const orderNo = String(c.req.query('orderNo') || '').trim();
+  if (!platform || !orderNo) return c.json({ error: '缺少 platform 或 orderNo' }, 400);
+  const order = await db.prepare(
+    'SELECT * FROM platform_orders WHERE platform = ? AND platform_order_no = ?',
+  ).bind(platform, orderNo).first();
+  if (!order) return c.json({ error: '找不到訂單' }, 404);
+  const items = await db.prepare(
+    'SELECT * FROM platform_order_items WHERE order_id = ? ORDER BY line_no ASC, id ASC',
+  ).bind(order.id).all();
+  return c.json({
+    ok: true,
+    order: orderRowToJson(order),
+    items: (items.results || []).map(itemRowToJson),
+  });
+});
+
+// ── 酷澎 Open API（金鑰未設定時停用）────────────────────────────────────────
+app.get('/api/coupang/status', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const status = coupangConfigStatus(c.env);
+  return c.json({
+    ok: true,
+    enabled: status.enabled,
+    missing: status.enabled ? [] : status.missing,
+  });
+});
+
+app.get('/api/coupang/orders', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const createdAtFrom = String(c.req.query('createdAtFrom') || '').trim();
+  const createdAtTo = String(c.req.query('createdAtTo') || '').trim();
+  const status = String(c.req.query('status') || 'INSTRUCT').trim();
+  if (!createdAtFrom || !createdAtTo) {
+    return c.json({ error: '缺少 createdAtFrom 或 createdAtTo' }, 400);
+  }
+  const result = await listCoupangOrders(c.env, {
+    createdAtFrom,
+    createdAtTo,
+    status,
+    nextToken: c.req.query('nextToken') || '',
+    maxPerPage: c.req.query('maxPerPage') || '',
+  });
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (!result.ok) return c.json({ error: '酷澎訂單查詢失敗', detail: result.data }, result.status || 502);
+  return c.json({ ok: true, data: result.data });
 });
 
 
