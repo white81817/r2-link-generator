@@ -32,7 +32,20 @@ import {
   orderRowToJson,
   itemRowToJson,
 } from './lib/platform-orders.js';
-import { coupangConfigStatus, listCoupangOrders } from './lib/coupang.js';
+import {
+  coupangConfigStatus,
+  getCoupangInventory,
+  getCoupangProduct,
+  listCoupangOrders,
+  listCoupangProducts,
+} from './lib/coupang.js';
+import { runCoupangCron, syncCoupangOrders } from './lib/coupang-sync.js';
+import {
+  momoConfigStatus,
+  moplusConfigStatus,
+  sha256Hex,
+  verifyMoplusWebhook,
+} from './lib/connectors.js';
 
 export { ProductIndex };
 
@@ -84,8 +97,8 @@ const app = new Hono();
 // version 用來確認自動部署是否生效：改版時一併更新，開 /api/health 即可比對
 app.get('/api/health', (c) => c.json({
   status: 'ok',
-  version: '2027-01-01-shopee-prep-v1',
-  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang'],
+  version: '2027-01-01-platform-connectors-v1',
+  features: ['erp', 'cache', 'quotes', 'products', '1688probe', '1688skudb', 'performance', '1688cartplan', 'ads', 'snapshot', 'combos', 'syncstock', '1688resolve', 'google-ads', 'dev-drafts', 'platform-orders', 'reviewer', 'coupang', 'momo', 'moplus'],
   timestamp: new Date().toISOString(),
 }));
 
@@ -2332,6 +2345,108 @@ app.get('/api/coupang/orders', async (c) => {
   return c.json({ ok: true, data: result.data });
 });
 
+app.post('/api/coupang/sync', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  let body = {};
+  try { body = await c.req.json(); } catch { body = {}; }
+  const result = await syncCoupangOrders(c.env, ordersDb(c.env), {
+    createdAtFrom: body.createdAtFrom || c.req.query('createdAtFrom'),
+    createdAtTo: body.createdAtTo || c.req.query('createdAtTo'),
+    status: body.status || c.req.query('status'),
+    actor: body.actor || 'owner',
+  });
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (result.status === 400 || result.status === 503) return c.json({ error: result.error }, result.status);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.get('/api/coupang/products', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const result = await listCoupangProducts(c.env, {
+    nextToken: c.req.query('nextToken') || '',
+    maxPerPage: c.req.query('maxPerPage') || '',
+    sellerProductId: c.req.query('sellerProductId') || '',
+    sellerProductName: c.req.query('sellerProductName') || '',
+    status: c.req.query('status') || '',
+  });
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (!result.ok) return c.json({ error: '酷澎商品查詢失敗', detail: result.data }, result.status || 502);
+  return c.json({ ok: true, data: result.data });
+});
+
+app.get('/api/coupang/products/:sellerProductId', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const result = await getCoupangProduct(c.env, c.req.param('sellerProductId'));
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (result.status === 400) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: '酷澎商品查詢失敗', detail: result.data }, result.status || 502);
+  return c.json({ ok: true, data: result.data });
+});
+
+app.get('/api/coupang/inventory/:vendorItemId', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  const result = await getCoupangInventory(c.env, c.req.param('vendorItemId'));
+  if (result.disabled) return c.json({ error: result.error, enabled: false, missing: result.missing }, 503);
+  if (result.status === 400) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: '酷澎庫存查詢失敗', detail: result.data }, result.status || 502);
+  return c.json({ ok: true, data: result.data });
+});
+
+// ── momo／mo+：規格未到，只回狀態，不呼叫平台 ───────────────────────────────
+app.get('/api/momo/status', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  return c.json({ ok: true, ...momoConfigStatus(c.env) });
+});
+
+app.get('/api/moplus/status', async (c) => {
+  if (!validateOwnerToken(c.req.header('X-Quote-Token'), c.env)) {
+    return c.json({ error: '未授權' }, 401);
+  }
+  return c.json({ ok: true, ...moplusConfigStatus(c.env) });
+});
+
+app.post('/api/moplus/notifications', async (c) => {
+  const provided = c.req.header('X-Moplus-Webhook-Secret')
+    || String(c.req.header('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const auth = verifyMoplusWebhook(c.env, provided);
+  if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+
+  const raw = await c.req.text();
+  const digest = await sha256Hex(raw);
+  const db = ordersDb(c.env);
+  if (db) {
+    const now = new Date().toISOString();
+    await db.prepare(`
+      INSERT INTO platform_order_sync_log (
+        platform, source, started_at, finished_at, order_count, upserted, failed, unmatched_items, error, actor
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      'moplus',
+      'webhook',
+      now,
+      now,
+      0,
+      0,
+      0,
+      0,
+      `已收到通知，規格尚未接入，未寫入訂單；bytes=${raw.length}; sha256=${digest}`,
+      'moplus-webhook',
+    ).run();
+  }
+  // TODO: 規格到位後驗證 mo+ 通知內容，再轉成 platform_orders。目前只記錄雜湊，不保存原文。
+  return c.json({ ok: true, accepted: true, stored: false, reason: 'mo+ API 規格尚未接入' });
+});
+
 
 // ── Fetch handler：外層 wrapper 確保 CORS 覆蓋所有 response ─────────────────
 export default {
@@ -2348,5 +2463,10 @@ export default {
     const newHeaders = new Headers(response.headers);
     Object.entries(cors).forEach(([k, v]) => newHeaders.set(k, v));
     return new Response(response.body, { status: response.status, headers: newHeaders });
+  },
+
+  async scheduled(event, env, ctx) {
+    // 每小時第 20 分（UTC）。金鑰未齊時直接略過，不打 relay、不寫入。
+    ctx.waitUntil(runCoupangCron(env, env.ORDERS_DB));
   },
 };
